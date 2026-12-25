@@ -30,6 +30,7 @@ export const createLogin = ({ api }, { reactive = x => x, keys = browser } = {})
     dropCode: () => after(api.post(url('code/off'))),
     startPasskey: () => api.post(url('passkeys/start')),
     savePasskey: async ({ id, options }, name) => after(api.post(url('passkeys'), { id, name, credential: await keys.create(options) })),
+    renamePasskey: (id, name) => after(api.post(url('passkeys/rename'), { id, name })),
     dropPasskey: id => after(api.post(url('passkeys/remove'), { id })),
     close: id => after(api.post(url('sessions/close'), { id })),
     closeOthers: () => after(api.post(url('sessions/close-others'))),

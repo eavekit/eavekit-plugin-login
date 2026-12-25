@@ -21,6 +21,10 @@ class Id(Strict):
     id: str = Field(max_length=1500)
 
 
+class Name(Id):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+
+
 class Code(Strict):
     step: str = Field(max_length=100)
     code: str = Field(pattern=r"^[0-9]{6}$")
@@ -197,6 +201,15 @@ def build(kit, login: Doors, guard) -> APIRouter:
         except Refused as e:
             raise HTTPException(422, str(e)) from e
         host.audit(db, me, "passkey.add", name)
+        db.commit()
+        return {"ok": True}
+
+    @api.post("/admin/account/passkeys/rename")
+    def rename_passkey(body: Name, me: Fresh, db: Db):
+        """给通行密钥改个名字"""
+        if not login.name_passkey(db, body.id, body.name):
+            raise HTTPException(404, "没找到这个通行密钥")
+        host.audit(db, me, "passkey.rename", body.name)
         db.commit()
         return {"ok": True}
 

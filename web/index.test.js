@@ -34,8 +34,10 @@ test('通行密钥要这台设备也能用', async () => {
 })
 
 test('改了登录方式就重新取一遍', async () => {
-  const { api, asked } = fake({ '/admin/account': [{ sessions: [1] }] })
+  const { api, asked } = fake({ '/admin/account': [{ sessions: [0] }, { sessions: [1] }] })
   const login = createLogin({ api }, { keys })
+  await login.renamePasskey('k', '新手机')
+  assert.deepEqual(asked.splice(0), [['POST /admin/account/passkeys/rename', { id: 'k', name: '新手机' }], 'GET /admin/account'])
   await login.close('x')
   assert.deepEqual(asked, [['POST /admin/account/sessions/close', { id: 'x' }], 'GET /admin/account'])
   assert.deepEqual(login.s.account, { sessions: [1] })

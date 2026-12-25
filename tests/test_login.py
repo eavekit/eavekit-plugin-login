@@ -150,7 +150,8 @@ def test_dangerous_things_need_a_fresh_check(admin, site):
     secret, key = turn_on_code(admin), Key()
     add_key(admin, key)
     age_login(site)
-    asks = [("/admin/account/code/off", None), ("/admin/account/passkeys/start", None), ("/admin/account/passkeys/remove", {"id": "x"})]
+    asks = [("/admin/account/code/off", None), ("/admin/account/passkeys/start", None), ("/admin/account/passkeys/remove", {"id": "x"}),
+            ("/admin/account/passkeys/rename", {"id": "x", "name": "y"})]
     for path, body in asks:
         assert admin.post(path, json=body).status_code == 428, path
     assert admin.post("/admin/verify", json={"code": "000000"}).status_code == 422
@@ -220,7 +221,8 @@ def test_ways_can_be_closed(admin, site):
 
 
 @pytest.mark.parametrize("bad", [{"login_origin": ""}, {"login_origin": ADMIN + "/"}, {"login_ways": "passkey"}, {"login_ways": "link, sms"},
-                                 {"login_ways": "link", "login_verify": "code"}, {"login_verify": ""}, {"login_verify": "link，sms"}, {"login_days": 0}, {"login_days": 366}])
+                                 {"login_ways": "link", "login_verify": "code"}, {"login_verify": ""}, {"login_verify": "link，sms"}, {"login_days": 0}, {"login_days": 366},
+                                 {"login_idle_days": -1}])
 def test_wrong_settings_stop_the_start(kit, site, bad):
     site.stored |= bad
     with pytest.raises(ValueError, match="login_"):
@@ -312,6 +314,34 @@ def test_old_logins_expire_and_are_swept(admin, kit, site):
     with site.background() as db:
         kit.plugins[1].sweep(db)
         assert not db.scalars(select(LoginSession)).all()
+
+
+def test_unused_devices_go_when_asked(admin, kit, site):
+    """默认不管；打开后太久没用的马上失效，单点登录看到的设备里也没有它。用着的不受影响。"""
+    def unused(days):
+        with site.session() as db:
+            db.execute(update(LoginSession).values(seen=now_ms() - days * 86_400_000 + 60_000))
+            db.commit()
+    unused(20)
+    assert admin.get("/admin/account").json()["sessions"][0]["way"] == "link"
+    site.stored["login_idle_days"] = 7
+    assert admin.get("/admin/account").status_code == 200  # 刚才那次算用过了
+    unused(7)
+    assert admin.get("/admin/account").status_code == 200
+    unused(8)
+    assert admin.get("/admin/account").status_code == 401
+    with site.background() as db:
+        assert kit.service("login").sessions(db, None) == []
+        kit.plugins[1].sweep(db)
+        assert not db.scalars(select(LoginSession)).all()
+
+
+def test_rename_passkey(admin):
+    add_key(admin, Key())
+    (key,) = admin.get("/admin/account").json()["passkeys"]
+    rename = lambda name, id=key["id"]: admin.post("/admin/account/passkeys/rename", json={"id": id, "name": name}).status_code
+    assert rename(" 新手机 ") == 200 and rename("") == rename("长" * 41) == 422 and rename("x", "没有") == 404
+    assert [k["name"] for k in admin.get("/admin/account").json()["passkeys"]] == ["新手机"]
 
 
 def test_ability_for_other_plugins(admin, app, kit, site):

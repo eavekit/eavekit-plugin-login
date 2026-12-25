@@ -10,7 +10,7 @@ from threading import Lock
 from urllib.parse import urlsplit
 
 import segno
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, not_, select, true, update
 from sqlalchemy.orm import Session
 from sunlatch import totp
 from sunlatch.once import Once
@@ -78,6 +78,8 @@ class Doors:
             raise ValueError("login_verify 至少写一种，而且要在 login_ways 里")
         if self.days != self.host.setting("login_days"):
             raise ValueError(f"login_days 要在 1 到 {MOST_DAYS} 之间")
+        if not 0 <= self.host.setting("login_idle_days") <= MOST_DAYS:
+            raise ValueError(f"login_idle_days 要在 0 到 {MOST_DAYS} 之间")
 
     def _list(self, key: str) -> tuple[str, ...]:
         return tuple(x for x in self.host.setting(key).replace("，", ",").replace(" ", "").split(",") if x)
@@ -101,6 +103,12 @@ class Doors:
     def days(self) -> int:
         """运行中写成 0 或负数，登录会马上过期，谁也进不来，所以按最近的能用的算。"""
         return max(1, min(self.host.setting("login_days"), MOST_DAYS))
+
+    @property
+    def _alive(self):
+        """还算数的登录：没到期，也没有太久不用。写错的按最近的能用的算。"""
+        idle = max(0, min(self.host.setting("login_idle_days"), MOST_DAYS))
+        return and_(LoginSession.until > now_ms(), LoginSession.seen > now_ms() - idle * 86_400_000 if idle else true())
 
     @property
     def verify_ways(self) -> tuple[str, ...]:
@@ -131,7 +139,7 @@ class Doors:
 
     def identify(self, db: Session, key: str | None) -> tuple[Here | None, bool]:
         """第二个值表示该更新“最近使用”了。"""
-        row = key and db.scalar(select(LoginSession).where(LoginSession.hash == digest(key), LoginSession.until > now_ms()))
+        row = key and db.scalar(select(LoginSession).where(LoginSession.hash == digest(key), self._alive))
         return (Here(row.id, row.verified, row.way, self._recent(db, row)), row.seen < now_ms() - SEEN_EVERY) if row else (None, False)
 
     def _recent(self, db: Session, row: LoginSession) -> bool:
@@ -154,8 +162,8 @@ class Doors:
         return db.execute(delete(LoginSession).where(LoginSession.id != sid)).rowcount
 
     def sweep(self, db: Session) -> None:
-        for table in (LoginSession, LoginTicket):
-            db.execute(delete(table).where(table.until < now_ms()))
+        db.execute(delete(LoginSession).where(not_(self._alive)))
+        db.execute(delete(LoginTicket).where(LoginTicket.until < now_ms()))
 
     def reset(self, db: Session) -> None:
         """手机丢了用：所有登录方式和登录状态全部作废，从一次性链接重新开始。"""
@@ -169,8 +177,8 @@ class Doors:
             "sessions": [{**s, "here": s["id"] == here.id} for s in self.devices(db)]}
 
     def devices(self, db: Session) -> list[dict]:
-        rows = db.scalars(select(LoginSession).where(LoginSession.until > now_ms()).order_by(LoginSession.seen.desc()))
-        return [{"id": s.id, "device": s.device, "created": s.created, "seen": s.seen} for s in rows]
+        rows = db.scalars(select(LoginSession).where(self._alive).order_by(LoginSession.seen.desc()))
+        return [{"id": s.id, "device": s.device, "created": s.created, "seen": s.seen, "way": s.way} for s in rows]
 
     # ---------- 动态验证码 ----------
     def has_code(self, db: Session) -> bool:
@@ -232,6 +240,9 @@ class Doors:
         row = db.get(Passkey, kid)
         row.count, row.used = count, now_ms()
         return row.name
+
+    def name_passkey(self, db: Session, pid: str, name: str) -> bool:
+        return db.execute(update(Passkey).where(Passkey.id == pid).values(name=name)).rowcount == 1
 
     def drop_passkey(self, db: Session, pid: str) -> bool:
         return db.execute(delete(Passkey).where(Passkey.id == pid)).rowcount == 1
