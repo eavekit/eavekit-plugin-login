@@ -1,0 +1,48 @@
+"""登录：通行密钥、一次性链接、动态验证码、重新验证、设备管理。给站点提供能力 login。声明和接线放这里。"""
+
+from eavekit import Plugin, Setting, Task
+
+from .api import build
+from .guard import Guard
+from .service import Doors
+from .store import Base
+
+
+class Login(Plugin):
+    name = "login"
+    title = "登录"
+    protocol = "0.1"
+    version = "0.1.0"
+    needs = ("vault", "safety")
+    provides = ("login",)
+    metadata = Base.metadata
+    settings = (
+        Setting("login_origin", "后台的地址", "", "比如 https://admin.example.com，后面不带斜杠。定了就不能改，改了通行密钥全都用不了"),
+        Setting("login_site", "站点的名字", "后台", "通行密钥和验证器应用里显示"),
+        Setting("login_owner", "站长的名字", "站长", "通行密钥里显示"),
+        Setting("login_days", "登录一次管几天", 30, "1 到 365"),
+        Setting("login_ways", "开哪几种登录方式", "passkey, link, code", "link 必须留着，手机丢了靠它进来"),
+        Setting("login_verify", "重新验证认哪几种", "passkey, link, code", "改安全设置之前要先验证"),
+    )
+    tasks = (Task("清理登录", "sweep", 1440),)
+    emits = ("login.check", "login.done")
+    after = {"login.done": "tell"}
+
+    def setup(self, kit):
+        self.kit, self.doors = kit, Doors(kit)
+        self.guard = Guard(kit, self.doors)
+        kit.provide("login", self.guard)
+
+    def start(self):
+        self.doors.check()
+
+    def routers(self):
+        return [build(self.kit, self.doors, self.guard)]
+
+    def tell(self, db, way, how, device):
+        self.kit.host.notify(db, [self.guard.owner.id], "login", "有设备登录了后台", f"{device}，用的是{how}。不是你的话，马上在服务器上清掉所有登录方式。")
+        db.commit()
+
+    def sweep(self, db):
+        self.doors.sweep(db)
+        db.commit()

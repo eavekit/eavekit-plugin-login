@@ -1,11 +1,14 @@
-# 示例
+<img src="docs/banner.svg" width="100%" alt="登录：不用密码，认得你就行">
 
-屋檐 EaveKit 的一个插件。做什么、怎么装、有哪些设置，都在 [eavekit_example/README.md](eavekit_example/README.md)。
+# 登录
+
+屋檐 EaveKit 的一个插件。做什么、怎么装、有哪些设置，都在 [eavekit_login/README.md](eavekit_login/README.md)。
 
 ## 开发
 
 ```bash
-pip install --find-links vendor -e '.[dev]'
+pip install vendor/*.whl   # 先装这里的，免得装到外面同名的包
+pip install -e '.[dev]'
 pytest && (cd web && node --test)
 ```
 
