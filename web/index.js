@@ -1,7 +1,8 @@
 // 登录的前端：登录、重新验证、登录方式和设备。只有逻辑，页面由站点写
+import { definePlugin } from 'eavekit-web'
 import * as browser from './passkey.js'
 
-export const loginPlugin = ({ menus = [] } = {}) => ({ name: 'login', protocol: '0.1', requires: [], menus })
+export const loginPlugin = ({ blocks = [] } = {}) => definePlugin({ name: 'login', protocol: '0.1', blocks })
 
 /** 用 Vue 的站点把 reactive 传进来，s 变了页面就跟着变。keys 换成假的，就能在没有通行密钥的地方演示 */
 export const createLogin = ({ api }, { reactive = x => x, keys = browser } = {}) => {

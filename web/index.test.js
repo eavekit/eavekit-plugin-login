@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
+import { register } from 'node:module'
 import { test } from 'node:test'
-import { createLogin, loginPlugin } from './index.js'
 import { create } from './passkey.js'
+
+// 检查时不装 eavekit-web，给最小的替身。认不认得由框架那边拿真的再查一遍
+const stub = 'data:text/javascript,' + encodeURIComponent('export const definePlugin = x => x')
+register('data:text/javascript,' + encodeURIComponent(`export const resolve = (name, at, next) => name === 'eavekit-web' ? { url: ${JSON.stringify(stub)}, shortCircuit: true } : next(name, at)`))
+const { createLogin, loginPlugin } = await import('./index.js')
 
 const fake = answers => {
   const asked = []
@@ -11,7 +16,7 @@ const fake = answers => {
 const keys = { canUse: () => false, get: async o => `签了${o}`, create: async o => `做了${o}` }
 
 test('报名字、版本和菜单', () => {
-  assert.deepEqual(loginPlugin(), { name: 'login', protocol: '0.1', requires: [], menus: [] })
+  assert.deepEqual(loginPlugin(), { name: 'login', protocol: '0.1', blocks: [] })
 })
 
 test('链接对了还要验证码，输错换新的编号', async () => {

@@ -13,13 +13,14 @@ class Login(Plugin):
     title = "登录"
     tags = ("登录", "安全")
     protocol = "0.1"
-    version = "0.2.4"
+    version = "0.2.5"
     project = "eavekit/eavekit-plugin-login"
     essential = True
     depends = ("eavekit/eavekit-plugin-safety >=0.1,<0.2",)
     needs = ("vault", "safety")
     provides = ("login",)
     metadata = Base.metadata
+    sealed = (("login_authenticator", "sealed", "login.code"),)
     settings = (
         Setting("login_origin", "后台的地址", "", "比如 https://admin.example.com，后面不带斜杠。定了就不能改，改了通行密钥全都用不了", careful=True),
         Setting("login_site", "站点的名字", "后台", "通行密钥和验证器应用里显示"),

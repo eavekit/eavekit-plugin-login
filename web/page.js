@@ -1,10 +1,10 @@
 // 现成的“登录方式和设备”页，在后台安装时由插件管理加载。还没登录时的登录页由站点出，照 index.js 写
 import { h, reactive } from 'vue'
-import { definePlugin } from 'eavekit-web'
 import { createLogin, loginPlugin } from './index.js'
-import { ago, page } from './parts.js'
+import { ago, inZone, page } from './parts.js'
 
 export const createPage = (host, { keys, away = () => location.reload() } = {}) => {
+  inZone(host)
   const login = createLogin(host, { reactive, ...keys && { keys } }), { s: l } = login
   const only = text => l.account.passkeys.length + l.account.code === 1 ? '删掉后只能用服务器上的链接登录' : text
   const addKey = k => async () => {
@@ -66,4 +66,4 @@ export const createPage = (host, { keys, away = () => location.reload() } = {}) 
   })
 }
 
-export default host => definePlugin(loginPlugin({ menus: [{ path: '/account', title: '登录方式和设备', component: createPage(host) }] }))
+export default host => loginPlugin({ blocks: [{ id: 'all', path: '/account', title: '登录方式和设备', component: createPage(host), fits: ['page'] }] })
