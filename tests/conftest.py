@@ -14,6 +14,8 @@ from sqlalchemy.pool import QueuePool
 from eavekit_login import Login
 
 PG = os.environ.get("EAVEKIT_TEST_DB")
+# 能力由假的站点自己给，和真站点在 site.toml 里写 [replace] 一样
+OURS = {"eavekit/eavekit-plugin-safety": "site"}
 
 
 ADMIN = "https://admin.example.com"
@@ -69,7 +71,7 @@ def site(tmp_path):
 
 @pytest.fixture
 def kit(site):
-    it = site.kit = Kit(site, [Safe(), Login()])
+    it = site.kit = Kit(site, [Safe(), Login()], replace=OURS)
     it.prepare()
     it.start()
     yield it

@@ -43,6 +43,8 @@ with site.session() as db:
     db.commit()
 ```
 
+页面用现成的：`import login from 'eavekit-login-web/page.js'`，把 `login(host)` 放进 `createKit` 的 `plugins`。装了插件管理的站点，在后台装上就有。还没登录时的登录页要站点自己出，逻辑在 `web/index.js`。
+
 要协议 0.1，SQLite 或 PostgreSQL 都行，不用参数。
 
 不能只停用它，不然谁也进不了后台。单种方式在 `login_ways` 里关，登记过的留着，再打开还能用。
@@ -50,6 +52,13 @@ with site.session() as db:
 它守着哪些规矩，见 [docs/safety.md](docs/safety.md)。
 
 ## 依赖
+
+- 要一起装：[安全防护](https://github.com/eavekit/eavekit-plugin-safety) 0.1.x。站点自己给 `vault`、`safety` 的，在 `site.toml` 里写明替代，不然启动时报错，报错里有写法：
+
+```toml
+[replace]
+"eavekit/eavekit-plugin-safety" = "site"
+```
 
 - 必须有的：两个能力，由站点或别的插件提供。
 
@@ -128,9 +137,13 @@ with site.session() as db:
 
 ## 升级记录
 
+### 0.2.3
+
+后台有现成的“登录方式和设备”页，装了插件管理的站点，装上就有。要框架 0.1.10。自己给 `vault`、`safety` 的站点，升级时在 `site.toml` 加上“依赖”里写的替代。没有升级步骤，能直接退回 0.2.2。
+
 ### 0.2.2
 
-登录一次管几天只收 1 到 365，多久没用要重新登录只收 0 到 365。设置页存不下别的；已经存着的不合范围，按默认的 30 天和不管来算，记进日志，不再挡住启动。没有升级步骤，能直接退回 0.2.1。
+登录一次管几天只收 1 到 365，多久没用要重新登录只收 0 到 365。设置页存不下别的；已经存着的不合范围，按默认的 30 天和不管来算，记进日志，不再挡住启动。没有升级步骤，能直接退回 0.2.1。退回 0.2.1 前，先把天数改到范围内。
 
 ### 0.2.1
 
