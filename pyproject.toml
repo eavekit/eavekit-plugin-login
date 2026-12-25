@@ -1,6 +1,6 @@
 [project]
 name = "eavekit-login"
-version = "0.2.1+eave"  # 发版改这里、插件类里的 version、web/package.json 和升级记录，测试会核对四处一样
+version = "0.2.2+eave"  # 发版改这里、插件类里的 version、web/package.json 和升级记录，测试会核对四处一样
 description = "通行密钥、一次性链接加动态验证码，没有密码"
 readme = "README.md"
 requires-python = ">=3.12"

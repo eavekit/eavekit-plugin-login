@@ -23,7 +23,6 @@ COOKIE = "__Host-login"
 MINUTES_5 = 5 * 60 * 1000
 SEEN_EVERY = 10 * 60 * 1000
 CODE_TRIES = 5
-MOST_DAYS = 365
 WAYS = ("passkey", "link", "code")
 
 
@@ -76,10 +75,6 @@ class Doors:
             raise ValueError("login_ways 只能写 passkey、link、code，而且要有 link")
         if not self.verify_ways:
             raise ValueError("login_verify 至少写一种，而且要在 login_ways 里")
-        if self.days != self.host.setting("login_days"):
-            raise ValueError(f"login_days 要在 1 到 {MOST_DAYS} 之间")
-        if not 0 <= self.host.setting("login_idle_days") <= MOST_DAYS:
-            raise ValueError(f"login_idle_days 要在 0 到 {MOST_DAYS} 之间")
 
     def _list(self, key: str) -> tuple[str, ...]:
         return tuple(x for x in self.host.setting(key).replace("，", ",").replace(" ", "").split(",") if x)
@@ -101,13 +96,13 @@ class Doors:
 
     @property
     def days(self) -> int:
-        """运行中写成 0 或负数，登录会马上过期，谁也进不来，所以按最近的能用的算。"""
-        return max(1, min(self.host.setting("login_days"), MOST_DAYS))
+        """范围写在设置的声明里，存着的不合范围时读到的是默认值。"""
+        return self.host.setting("login_days")
 
     @property
     def _alive(self):
-        """还算数的登录：没到期，也没有太久不用。写错的按最近的能用的算。"""
-        idle = max(0, min(self.host.setting("login_idle_days"), MOST_DAYS))
+        """还算数的登录：没到期，也没有太久不用。"""
+        idle = self.host.setting("login_idle_days")
         return and_(LoginSession.until > now_ms(), LoginSession.seen > now_ms() - idle * 86_400_000 if idle else true())
 
     @property

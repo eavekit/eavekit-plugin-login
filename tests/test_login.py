@@ -10,7 +10,7 @@ import pytest
 from conftest import ADMIN
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
-from eavekit import Plugin
+from eavekit import Plugin, Refuse
 from fastapi import HTTPException, Request
 from sqlalchemy import select, text, update
 from sunlatch import totp
@@ -221,8 +221,7 @@ def test_ways_can_be_closed(admin, site):
 
 
 @pytest.mark.parametrize("bad", [{"login_origin": ""}, {"login_origin": ADMIN + "/"}, {"login_ways": "passkey"}, {"login_ways": "link, sms"},
-                                 {"login_ways": "link", "login_verify": "code"}, {"login_verify": ""}, {"login_verify": "link，sms"}, {"login_days": 0}, {"login_days": 366},
-                                 {"login_idle_days": -1}])
+                                 {"login_ways": "link", "login_verify": "code"}, {"login_verify": ""}, {"login_verify": "link，sms"}])
 def test_wrong_settings_stop_the_start(kit, site, bad):
     site.stored |= bad
     with pytest.raises(ValueError, match="login_"):
@@ -246,11 +245,20 @@ def test_wrong_ways_still_ask_for_the_code(admin, site, visitor, ticket, wrong):
     assert visitor().post("/admin/login", json={"key": ticket()}).json() == {"ok": True}
 
 
-@pytest.mark.parametrize("days,used", [(0, 1), (-5, 1), (9999, 365)])
-def test_wrong_days_lock_nobody_out(site, visitor, ticket, days, used):
-    site.stored["login_days"], other = days, visitor()
+@pytest.mark.parametrize("days,used", [(0, 30), (-5, 30), (9999, 30), (365, 365)])
+def test_wrong_days_lock_nobody_out(kit, site, visitor, ticket, days, used):
+    """设置页存不下；早就存着的当没填，后台照样启动，登录照样能用。"""
+    site.stored |= {"login_days": days, "login_idle_days": 9999 if days != used else 365}
+    kit.start()
+    other = visitor()
     done = other.post("/admin/login", json={"key": ticket()})
     assert f"Max-Age={used * 86_400};" in done.headers["set-cookie"] and other.get("/admin/account").status_code == 200
+
+
+@pytest.mark.parametrize("key,value", [("login_days", 0), ("login_days", 366), ("login_idle_days", -1), ("login_idle_days", 9999)])
+def test_wrong_days_are_not_saved(kit, key, value):
+    with pytest.raises(Refuse):
+        kit.clean_setting(key, value)
 
 
 def test_verify_only_by_passkey(admin, site):
