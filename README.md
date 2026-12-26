@@ -45,7 +45,7 @@ with site.session() as db:
 
 页面用现成的：`import login from 'eavekit-login-web/page.js'`，把 `login(host)` 放进 `createKit` 的 `plugins`。装了插件管理的站点，在后台装上就有。还没登录时的登录页要站点自己出，逻辑在 `web/index.js`。
 
-要协议 0.1，SQLite 或 PostgreSQL 都行，不用参数。
+要协议 0.1，SQLite、PostgreSQL、MySQL、MariaDB 都行，不用参数。
 
 不能只停用它，不然谁也进不了后台。单种方式在 `login_ways` 里关，登记过的留着，再打开还能用。
 
@@ -136,6 +136,12 @@ with site.session() as db:
 要换成别的登录插件，新的那个提供同名能力 `login` 就行。确认不用以后，删四张 `login_` 开头的表。
 
 ## 升级记录
+
+### 0.2.6
+
+MySQL、MariaDB 也能用了，以前建不了通行密钥的表。别的没有变。
+
+要框架 0.1.25。没有升级步骤，能直接退回 0.2.5。
 
 ### 0.2.5
 

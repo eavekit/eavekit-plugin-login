@@ -3,6 +3,7 @@ import time
 import uuid
 
 from sqlalchemy import BigInteger, String, Text
+from sqlalchemy.dialects.mysql import VARCHAR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -42,10 +43,14 @@ class LoginSession(Base):
     until: Mapped[int]
 
 
+# 浏览器给的编号最长 1023 字节，写成 base64 不到 1400 个字。MySQL 的主键要写长度，还不能太宽，所以只按英文字母存
+KEY = VARCHAR(1400, charset="ascii", collation="ascii_bin")
+
+
 class Passkey(Base):
     """通行密钥的公钥"""
     __tablename__ = "login_passkey"
-    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    id: Mapped[str] = mapped_column(Text().with_variant(KEY, "mysql", "mariadb"), primary_key=True)
     public_key: Mapped[str] = mapped_column(Text)
     count: Mapped[int]
     name: Mapped[str] = mapped_column(String(60))

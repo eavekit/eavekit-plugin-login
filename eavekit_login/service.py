@@ -228,7 +228,7 @@ class Doors:
     def check_passkey(self, db: Session, purpose: str, key: str, credential: dict, sid: str = "") -> str:
         """通过就返回这个密钥的名字。"""
         def find(kid: str) -> Stored | None:
-            row = db.get(Passkey, kid, with_for_update=True)
+            row = db.get(Passkey, kid, with_for_update=True) if kid.isascii() else None  # 编号只有英文字母，别的 MySQL 比不了
             return row and Stored(base64url_to_bytes(row.public_key), row.count)
 
         kid, count = self.passkeys.finish_check(self.site, purpose, key, credential, find, sid)
@@ -237,7 +237,7 @@ class Doors:
         return row.name
 
     def name_passkey(self, db: Session, pid: str, name: str) -> bool:
-        return db.execute(update(Passkey).where(Passkey.id == pid).values(name=name)).rowcount == 1
+        return pid.isascii() and db.execute(update(Passkey).where(Passkey.id == pid).values(name=name)).rowcount == 1
 
     def drop_passkey(self, db: Session, pid: str) -> bool:
-        return db.execute(delete(Passkey).where(Passkey.id == pid)).rowcount == 1
+        return pid.isascii() and db.execute(delete(Passkey).where(Passkey.id == pid)).rowcount == 1

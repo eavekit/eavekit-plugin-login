@@ -13,7 +13,7 @@ class Login(Plugin):
     title = "登录"
     tags = ("登录", "安全")
     protocol = "0.1"
-    version = "0.2.5"
+    version = "0.2.6"
     project = "eavekit/eavekit-plugin-login"
     essential = True
     depends = ("eavekit/eavekit-plugin-safety >=0.1,<0.2",)
