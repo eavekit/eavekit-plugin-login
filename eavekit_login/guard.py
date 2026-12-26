@@ -24,7 +24,7 @@ class Guard:
     def ours(self, request: Request) -> None:
         """改东西的请求只收后台自己的页面发来的。"""
         if request.headers.get("origin") != self.doors.origin:
-            raise HTTPException(403, "来源不对")
+            raise HTTPException(403, "请求来源错误")
 
     def user(self, *perms: str) -> Any:
         """现在登录的人。查完就把数据库连接还掉，接口自己再开的不会和它抢。"""
@@ -51,7 +51,7 @@ class Guard:
         """5 分钟内验证过身份的才行，不然 428，页面先让人验证再重来。"""
         def fresh(me: Annotated[Any, self.host.user(*perms)], request: Request) -> Any:
             if not self.here(request).recent:
-                raise HTTPException(428, "要再验证一次身份")
+                raise HTTPException(428, "需要验证身份")
             return me
 
         return Depends(fresh)

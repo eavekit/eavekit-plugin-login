@@ -7,9 +7,9 @@ const out = (key, names) => ({ id: key.id, rawId: text(key.rawId), type: key.typ
 export const canUse = () => Boolean(self.PublicKeyCredential)
 
 const say = {
-  NotAllowedError: '没有完成验证，可以再试一次', InvalidStateError: '这台设备已经加过了', SecurityError: '这个网址用不了通行密钥', NotSupportedError: '这台设备不支持通行密钥'
+  NotAllowedError: '验证未完成，请重试', InvalidStateError: '此设备已添加过通行密钥', SecurityError: '当前网址不支持通行密钥', NotSupportedError: '此设备不支持通行密钥'
 }
-const tell = async job => { try { return await job() } catch (e) { throw Object.assign(new Error(say[e.name] || '通行密钥没有用成'), { status: 0 }) } }
+const tell = async job => { try { return await job() } catch (e) { throw Object.assign(new Error(say[e.name] || '通行密钥验证失败'), { status: 0 }) } }
 
 export const create = o => tell(async () => out(await navigator.credentials.create({
   publicKey: { ...o, challenge: bytes(o.challenge), user: { ...o.user, id: bytes(o.user.id) }, excludeCredentials: ids(o.excludeCredentials) }

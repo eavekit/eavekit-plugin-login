@@ -31,7 +31,7 @@ class Code(Strict):
 
 
 class Proof(Strict):
-    id: str = Field(max_length=100)
+    id: str = Field(max_length=1000)  # 题封在编号里，比较长
     credential: dict
     name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] = ""
 
@@ -39,7 +39,7 @@ class Proof(Strict):
 class Again(Strict):
     """重新验证：给验证码，或者给通行密钥的结果。"""
     code: str = Field("", pattern=r"^([0-9]{6})?$")
-    id: str = Field("", max_length=100)
+    id: str = Field("", max_length=1000)
     credential: dict | None = None
 
 
@@ -70,11 +70,11 @@ def build(kit, login: Doors, guard) -> APIRouter:
 
     def only(on: bool) -> None:
         if not on:
-            raise HTTPException(404, "没有开这种方式")
+            raise HTTPException(404, "未启用此登录方式")
 
     def slow_down(db: Session, tag: str) -> None:
         if kit.service("safety").banned(db, tag) or not tries.hit(tag):
-            raise HTTPException(429, "试得太多了，15 分钟后再来")
+            raise HTTPException(429, "尝试次数过多，请 15 分钟后重试")
 
     def turn_away(db: Session, tag: str, why: str) -> None:
         kit.service("safety").strike(db, tag, "登录失败", limit=5)
@@ -92,7 +92,7 @@ def build(kit, login: Doors, guard) -> APIRouter:
         # 链接是从服务器上拿的，对了就放行，自己被误封时也能进来
         if not login.use_ticket(db, body.key):
             slow_down(db, tag)
-            turn_away(db, tag, "链接已失效，重新生成一个")
+            turn_away(db, tag, "链接已失效，请重新生成")
         if login.has_code(db):
             db.commit()
             return {"ok": False, "step": login.halfway.put(CODE_TRIES)}
@@ -103,7 +103,7 @@ def build(kit, login: Doors, guard) -> APIRouter:
         """链接登录的第二步，交 6 位动态码"""
         left = login.halfway.take(body.step)
         if not left:
-            raise HTTPException(401, "等得太久或错得太多，重新生成一个链接")
+            raise HTTPException(401, "链接已过期或错误次数过多，请重新生成")
         if login.check_code(db, body.code):
             return let_in(db, request, response, "code", "链接和验证码")
         kit.service("safety").strike(db, tag, "登录失败", limit=5)
@@ -115,7 +115,7 @@ def build(kit, login: Doors, guard) -> APIRouter:
         """要一道题给通行密钥签名"""
         only("passkey" in login.ways)
         if not asks.hit(tag):
-            raise HTTPException(429, "试得太多了，15 分钟后再来")
+            raise HTTPException(429, "尝试次数过多，请 15 分钟后重试")
         return login.ask_passkey("login")
 
     @api.post("/admin/login/passkey", dependencies=[public("还没登录才要用它。凭通行密钥的签名"), ours])
@@ -141,13 +141,13 @@ def build(kit, login: Doors, guard) -> APIRouter:
         way = "code" if body.code else "passkey"
         only(way in login.verify_ways)
         if (began := again.begin()) is None:
-            raise HTTPException(429, "试得太多了，15 分钟后再来")
+            raise HTTPException(429, "尝试次数过多，请 15 分钟后重试")
         try:
             ok = login.check_code(db, body.code) if body.code else body.credential and login.check_passkey(db, "verify", body.id, body.credential, here.id)
         except Refused as e:
             raise HTTPException(422, str(e)) from e
         if not ok:
-            raise HTTPException(422, "验证码不对，等下一个再试")
+            raise HTTPException(422, "验证码错误，请等待下一个验证码后重试")
         login.confirm(db, here.id, way)
         db.commit()
         again.right(began)
@@ -208,7 +208,7 @@ def build(kit, login: Doors, guard) -> APIRouter:
     def rename_passkey(body: Name, me: Fresh, db: Db):
         """给通行密钥改个名字"""
         if not login.name_passkey(db, body.id, body.name):
-            raise HTTPException(404, "没找到这个通行密钥")
+            raise HTTPException(404, "通行密钥不存在")
         host.audit(db, me, "passkey.rename", body.name)
         db.commit()
         return {"ok": True}
@@ -217,7 +217,7 @@ def build(kit, login: Doors, guard) -> APIRouter:
     def drop_passkey(body: Id, me: Fresh, db: Db):
         """删掉一个通行密钥"""
         if not login.drop_passkey(db, body.id):
-            raise HTTPException(404, "没找到这个通行密钥")
+            raise HTTPException(404, "通行密钥不存在")
         host.audit(db, me, "passkey.remove")
         db.commit()
         return {"ok": True}
@@ -226,7 +226,7 @@ def build(kit, login: Doors, guard) -> APIRouter:
     def close_session(body: Id, me: Me, here: Now, db: Db):
         """让一台设备退出登录"""
         if not login.close(db, body.id):
-            raise HTTPException(404, "这台设备已经退出了")
+            raise HTTPException(404, "此设备已退出登录")
         host.audit(db, me, "logout", "" if body.id == here.id else "另一台设备")
         db.commit()
         return {"ok": True}

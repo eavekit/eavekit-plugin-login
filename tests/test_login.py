@@ -12,10 +12,12 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from eavekit import Plugin, Refuse
 from fastapi import HTTPException, Request
+from fastapi.testclient import TestClient
 from sqlalchemy import select, text, update
 from sunlatch import totp
 from webauthn.helpers import bytes_to_base64url
 
+from eavekit_login.asked import Asked
 from eavekit_login.device import device_name
 from eavekit_login.store import Base, LoginSession, now_ms
 
@@ -101,6 +103,38 @@ def test_passkey(admin, visitor):
     assert other.post("/admin/login/passkey", json={"id": start["id"], "credential": answer}).json() == {"ok": True}
     assert other.get("/admin/account").json()["passkeys"][0]["name"] == "手机"
     assert visitor().post("/admin/login/passkey", json={"id": start["id"], "credential": answer}).status_code == 401  # 重放
+
+
+def test_others_asking_does_not_push_mine_out(admin, app):
+    """没登录的人也能要题。要多少道，都不能让站长手上的那道作废，登录和重新验证都是。"""
+    key = Key()
+    add_key(admin, key)
+    mine, again = admin.post("/admin/login/passkey/start").json(), admin.post("/admin/verify/start").json()
+    for n in range(1200):
+        other = TestClient(app, base_url=ADMIN, headers={"origin": ADMIN}, client=(f"198.51.{n // 250}.{n % 250}", 1))
+        assert other.post("/admin/login/passkey/start").status_code == 200
+    assert admin.post("/admin/verify", json={"id": again["id"], "credential": key.get(again["options"])}).status_code == 200
+    assert admin.post("/admin/login/passkey", json={"id": mine["id"], "credential": key.get(mine["options"])}).status_code == 200
+
+
+def test_each_ask_is_taken_once():
+    now = [1_000_000.0]
+    asked = Asked(300, clock=lambda: now[0])
+    value = ("check login", "", b"\x00\xff" * 32)
+    first, second = asked.put(value), asked.put(("add", "设备", b"b" * 64))
+    padded = first.rstrip("=") + "=" * (-len(first.rstrip("=")) % 4) + "\n"  # 换个写法还是同一道
+    assert asked.take(first) == value and asked.take(first) is None and asked.take(padded) is None
+    assert Asked().take(second) is None  # 重启以后
+    for bad in ("", "x", "题", second[:-6] + "AAAA==", "\ud800"):
+        assert asked.take(bad) is None
+    now[0] += 299
+    assert asked.take(second) == ("add", "设备", b"b" * 64)
+    third = asked.put(value[:2] + (b"c" * 64,))
+    now[0] += 301
+    assert asked.take(third) is None
+    now[0] += 600
+    fourth = asked.put(value[:2] + (b"d" * 64,))
+    assert asked.take(fourth) and len(asked._used) == 1  # 早就过期的不再记着
 
 
 @pytest.mark.parametrize("why", ["origin", "host", "unverified", "stranger", "counter", "purpose"])
@@ -276,7 +310,7 @@ def test_owner_is_told_and_it_is_noted(kit, site, visitor, ticket):
     visitor().post("/admin/login", json={"key": ticket()}, headers={"user-agent": "iPhone Safari"})
     kit.settle()
     assert site.log == [("login", "iPhone，Safari", "链接")]
-    assert site.told[0][0] == [1] and site.told[0][1].startswith("iPhone，Safari，用的是链接")
+    assert site.told[0][0] == [1] and site.told[0][1].startswith("iPhone，Safari，登录方式：链接")
 
 
 def test_others_can_refuse_a_login(kit, site, visitor, ticket):

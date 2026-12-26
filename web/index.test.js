@@ -55,5 +55,5 @@ test('字节和文字来回换，出错说人话', async () => {
   const out = await create({ challenge: '_-8', user: { id: 'AQ' }, excludeCredentials: [{ id: 'Ag' }] })
   assert.deepEqual([[...got.challenge], [...got.user.id], [...got.excludeCredentials[0].id], out.rawId], [[255, 239], [1], [2], '_-8'])
   use(async () => { throw Object.assign(new Error('x'), { name: 'NotAllowedError' }) })
-  await assert.rejects(create({ challenge: '', user: { id: '' } }), { message: '没有完成验证，可以再试一次' })
+  await assert.rejects(create({ challenge: '', user: { id: '' } }), { message: '验证未完成，请重试' })
 })

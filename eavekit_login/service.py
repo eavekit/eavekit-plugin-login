@@ -17,6 +17,7 @@ from sunlatch.once import Once
 from sunlatch.passkey import Passkeys, Refused, Site, Stored
 from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
 
+from .asked import Asked
 from .store import Authenticator, LoginSession, LoginTicket, Passkey, digest, now_ms
 
 COOKIE = "__Host-login"
@@ -65,7 +66,7 @@ class Doors:
     """进门的几种方式和登录状态。设置现读，改了马上生效。"""
     def __init__(self, kit):
         self.kit, self.host = kit, kit.host
-        self.passkeys, self.halfway, self.secrets = Passkeys(), Once(300), Once(600)
+        self.passkeys, self.halfway, self.secrets = Passkeys(keep=Asked()), Once(300), Once(600)
 
     def check(self) -> None:
         """启动时查一遍设置，写错了就不启动，不然谁也进不来，或者比想的松。"""
@@ -199,7 +200,7 @@ class Doors:
         """确认手机上的码对得上才启用。输错了返回新的编号，可以接着试。"""
         secret = self.secrets.take(key)
         if not secret:
-            raise Refused("等得太久了，重新开始吧")
+            raise Refused("操作超时，请重新开始")
         step = totp.match(secret, code)
         if not step:
             return self.secrets.put(secret)
@@ -217,7 +218,7 @@ class Doors:
 
     def save_passkey(self, db: Session, here: Here, key: str, credential: dict, name: str) -> None:
         if db.scalar(select(func.count()).select_from(Passkey)) >= 20:
-            raise Refused("通行密钥太多了，先删掉几个")
+            raise Refused("通行密钥数量已达上限，请先删除部分密钥")
         got = self.passkeys.finish_add(self.site, key, credential, here.id)
         db.merge(Passkey(id=got.id, public_key=bytes_to_base64url(got.public_key), count=got.count, name=name, created=now_ms(), used=now_ms()))
 

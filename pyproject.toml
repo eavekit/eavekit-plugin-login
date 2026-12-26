@@ -1,10 +1,10 @@
 [project]
 name = "eavekit-login"
-version = "0.2.6+eave"  # 发版改这里、插件类里的 version、web/package.json 和升级记录，测试会核对四处一样
-description = "不设密码，用指纹、面容或动态验证码进后台"
+version = "0.2.7+eave"  # 发版改这里、插件类里的 version、web/package.json 和升级记录，测试会核对四处一样
+description = "无密码登录后台，支持通行密钥和动态验证码"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["eavekit>=0.1.25,<0.2", "sunlatch>=1.0,<2", "segno>=1.6", "webauthn>=3.1,<4"]
+dependencies = ["eavekit>=0.1.25,<0.2", "sunlatch>=1.1,<2", "cryptography>=43", "segno>=1.6", "webauthn>=3.1,<4"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "httpx>=0.27", "psycopg[binary]>=3.2", "pymysql[rsa]>=1.1", "cbor2>=5.6"]
