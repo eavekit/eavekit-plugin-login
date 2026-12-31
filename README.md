@@ -2,7 +2,7 @@
 
 # 登录
 
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-0.2.7-blue)](https://github.com/eavekit/eavekit-plugin-login/releases/latest)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-0.2.8-blue)](https://github.com/eavekit/eavekit-plugin-login/releases/latest)
 [![测试](https://github.com/eavekit/eavekit-plugin-login/actions/workflows/check.yml/badge.svg?event=pull_request)](https://github.com/eavekit/eavekit-plugin-login/actions/workflows/check.yml)
 [![框架](https://img.shields.io/badge/%E6%A1%86%E6%9E%B6-%E2%89%A5%200.1.25-blue)](https://github.com/eavekit/eavekit/releases)
 [![Python](https://img.shields.io/badge/Python-%E2%89%A5%203.12-blue)](https://www.python.org/downloads/)
@@ -96,9 +96,9 @@ import login from 'eavekit-login-web/page.js'
 
 | 键 | 名称 | 默认 | 说明 |
 |---|---|---|---|
-| `login_origin` | 后台的地址 | 空 | 例如 `https://admin.example.com`，末尾不带斜杠。**设置后不能修改**，修改后所有通行密钥都会失效 |
-| `login_site` | 站点的名字 | `后台` | 显示在通行密钥和验证器应用中 |
-| `login_owner` | 站长的名字 | `站长` | 显示在通行密钥中 |
+| `login_origin` | 后台地址 | 空 | 例如 `https://admin.example.com`，末尾不带斜杠。**设置后不能修改**，修改后所有通行密钥都会失效 |
+| `login_site` | 站点名称 | `后台` | 显示在通行密钥和验证器应用中 |
+| `login_owner` | 站长名称 | `站长` | 显示在通行密钥中 |
 | `login_days` | 登录有效期（天） | `30` | 1 到 365 |
 | `login_idle_days` | 闲置退出时间（天） | `0` | 超过此天数未使用的设备自动退出，1 到 365，0 表示不限。打开的页面会自动获取数据，也视为正在使用 |
 | `login_ways` | 启用的登录方式 | `passkey, link, code` | 必须包含 `link`，用于手机丢失时登录 |
@@ -148,7 +148,7 @@ import login from 'eavekit-login-web/page.js'
 
 ## 升级记录
 
-### 0.2.7
+### 0.2.8
 
 各版本的更新内容、升级方法和能否回退，见 [CHANGELOG.md](CHANGELOG.md)。
 

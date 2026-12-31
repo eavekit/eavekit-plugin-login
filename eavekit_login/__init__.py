@@ -13,7 +13,7 @@ class Login(Plugin):
     title = "登录"
     tags = ("登录", "安全")
     protocol = "0.1"
-    version = "0.2.7"
+    version = "0.2.8"
     project = "eavekit/eavekit-plugin-login"
     essential = True
     depends = ("eavekit/eavekit-plugin-safety >=0.1,<0.2",)
@@ -22,11 +22,11 @@ class Login(Plugin):
     metadata = Base.metadata
     sealed = (("login_authenticator", "sealed", "login.code"),)
     settings = (
-        Setting("login_origin", "后台的地址", "", "比如 https://admin.example.com，后面不带斜杠。设置后请勿更改，否则所有通行密钥都会失效", careful=True),
-        Setting("login_site", "站点的名字", "后台", "显示在通行密钥和验证器应用中"),
-        Setting("login_owner", "站长的名字", "站长", "显示在通行密钥中"),
-        Setting("login_days", "登录有效期（天）", 30, "1 到 365", least=1, most=365, careful=True),
-        Setting("login_idle_days", "闲置退出时间（天）", 0, "超过此天数未使用的设备自动退出，1 到 365，0 表示不限", least=0, most=365, careful=True),
+        Setting("login_origin", "后台地址", "", "例如 https://admin.example.com，末尾不带斜杠。设置后请勿更改，否则所有通行密钥都会失效", careful=True),
+        Setting("login_site", "站点名称", "后台", "显示在通行密钥和验证器应用中"),
+        Setting("login_owner", "站长名称", "站长", "显示在通行密钥中"),
+        Setting("login_days", "登录有效期", 30, "1 到 365", unit="天", least=1, most=365, careful=True),
+        Setting("login_idle_days", "闲置退出时间", 0, "超过此天数未使用的设备自动退出，1 到 365，0 表示不限", unit="天", least=0, most=365, careful=True),
         Setting("login_ways", "启用的登录方式", "passkey, link, code", "必须包含 link，用于手机丢失时登录", careful=True),
         Setting("login_verify", "身份验证方式", "passkey, link, code", "更改安全设置前需要验证身份", careful=True),
     )

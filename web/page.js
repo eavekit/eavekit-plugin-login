@@ -20,7 +20,7 @@ export const createPage = (host, { keys, away = () => location.reload() } = {}) 
     k.s.code = ''
     if (k.s.step) throw new Error('验证码错误，请等待下一个验证码后重试')
     Object.assign(k.s, { adding: '', setup: null })
-    k.say('动态验证码已启用')
+    k.say('已启用动态验证码')
   }
   const enter = (k, go) => e => { e.preventDefault(); k.run(go) }
   const rename = (k, x) => async () => { await login.renamePasskey(x.id, k.s.name.trim()); Object.assign(k.s, { naming: '', name: '' }); k.say('已重命名') }
@@ -47,20 +47,20 @@ export const createPage = (host, { keys, away = () => location.reload() } = {}) 
       const { passkeys, code, ways, sessions } = l.account, { s } = k
       return [
         h('h3', '登录方式'),
-        !passkeys.length && !code && k.none('当前只能通过服务器生成的登录链接登录。添添加通行密钥后，可用指纹或面容登录'),
+        !passkeys.length && !code && k.none('当前只能通过服务器生成的登录链接登录。添加通行密钥后，可用指纹或面容登录'),
         h('ul', [
           ...passkeys.map(x => s.naming === x.id
             ? h('li', { key: x.id }, h('form', { class: 'acts', onSubmit: enter(k, rename(k, x)) }, [nameBox(k), h('button', { class: 'main', disabled: s.busy || !s.name.trim() }, '保存'), stop(k)]))
-            : k.row(x.id, x.name, `通行密钥，上次使用：${ago(x.used)}`, [k.button('重命名', () => Object.assign(s, { naming: x.id, name: x.name })), k.sure(x.id, '删除', only('这台设备以后需要用其他方式登录'), '删除', async () => { await login.dropPasskey(x.id); k.say('通行密钥已删除') })])),
+            : k.row(x.id, x.name, `通行密钥，上次使用：${ago(x.used)}`, [k.button('重命名', () => Object.assign(s, { naming: x.id, name: x.name })), k.sure(x.id, '删除', only('删除后，这台设备需要用其他方式登录'), '删除', async () => { await login.dropPasskey(x.id); k.say('已删除通行密钥') })])),
           ways.includes('code') && k.row('code', '动态验证码', code ? '已启用，使用登录链接时需要输入' : '手机验证器上每 30 秒更新一次的 6 位数', code
-            ? k.sure('code', '停用', only('以后使用登录链接时不再需要验证码'), '停用', async () => { await login.dropCode(); k.say('动态验证码已停用') })
+            ? k.sure('code', '停用', only('以后使用登录链接时不再需要验证码'), '停用', async () => { await login.dropCode(); k.say('已停用动态验证码') })
             : k.act('启用', async () => { const got = await login.startCode(); Object.assign(s, { setup: got, step: got.id, adding: 'code', code: '' }) }))
         ]),
         s.adding === 'code' && s.setup && codeForm(k),
         s.adding === 'key' ? keyForm(k) : login.can('passkey', ways) && k.main('添加通行密钥', async () => { s.key = await login.startPasskey(); Object.assign(s, { adding: 'key', name: '' }) }),
         h('h3', '已登录设备'),
         h('ul', sessions.map(d => device(k, d))),
-        sessions.length > 2 && k.act('退出所有其他设备', async () => { const { count } = await login.closeOthers(); k.say(`其他 ${count} 台设备已退出登录`) })
+        sessions.length > 2 && k.sure('others', '退出所有其他设备', '其他设备将立即退出登录', '退出', async () => { const { count } = await login.closeOthers(); k.say(`其他 ${count} 台设备已退出登录`) })
       ]
     }
   })
