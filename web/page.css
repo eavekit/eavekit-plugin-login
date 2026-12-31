@@ -33,6 +33,13 @@
 [data-plugin="login"] summary::before { content: "▸"; flex: none; width: 1em; margin-right: 4px; font-size: 1.25em; line-height: 1 }
 [data-plugin="login"] details[open] > summary::before { content: "▾" }
 /* 以上各插件相同，要改一起改 */
+[data-plugin="login"] .note { margin: 0 0 16px; padding: 16px; border: 1px solid var(--edge); border-radius: var(--round, 6px) }
+[data-plugin="login"] .note p { margin: 8px 0 12px }
+[data-plugin="login"] ul + .hint { margin-top: 0 }
+[data-plugin="login"] .tools { margin-bottom: 16px }
+[data-plugin="login"] .tools input { flex: 1 1 200px; width: auto }
+[data-plugin="login"] li.more { border-top: 0; padding: 0 0 16px }
+[data-plugin="login"] li.more > :is(form, .acts, small) { flex: 1 1 100%; max-width: 100%; margin: 0 }
 [data-plugin="login"] form { margin: 16px 0; max-width: 480px }
 [data-plugin="login"] form.acts { margin: 0; flex: 1 }
 [data-plugin="login"] form.acts input { flex: 1 1 160px; width: auto }

@@ -6,3 +6,6 @@ __pycache__/
 build/
 dist/
 node_modules
+examples/node_modules
+examples/*.db
+examples/package*.json

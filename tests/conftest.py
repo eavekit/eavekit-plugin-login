@@ -25,9 +25,9 @@ ADMIN = "https://admin.example.com"
 class Site(Host):
     """谁登录了都问登录插件。denied 里的权限不给。"""
 
-    def __init__(self, folder):
+    def __init__(self, folder, pool=1):
         # 只有一个连接：一个请求占了两个就会卡住，测试里马上能发现
-        self.eng = fit(create_engine(PG or f"sqlite:///{folder}/t.db", poolclass=QueuePool, pool_size=1, max_overflow=0, pool_timeout=3))
+        self.eng = fit(create_engine(PG or f"sqlite:///{folder}/t.db", poolclass=QueuePool, pool_size=pool, max_overflow=0, pool_timeout=3))
         self.stored, self.log, self.told, self.denied = {"login_origin": ADMIN, "login_owner": "站长"}, [], [], set()
         wipe(self.eng)
 

@@ -1,4 +1,4 @@
-// 登录的前端：登录、重新验证、登录方式和设备。只有逻辑，页面由站点写
+// 登录的前端：登录、重新验证、登录方式和设备、用户和邀请。只有逻辑，页面由站点写
 import { definePlugin } from 'eavekit-web'
 import * as browser from './passkey.js'
 
@@ -35,6 +35,43 @@ export const createLogin = ({ api }, { reactive = x => x, keys = browser } = {})
     dropPasskey: id => after(api.post(url('passkeys/remove'), { id })),
     close: id => after(api.post(url('sessions/close'), { id })),
     closeOthers: () => after(api.post(url('sessions/close-others'))),
-    logout: () => api.post('/admin/logout')
+    logout: () => api.post('/admin/logout'),
+    /** 看到了“登录方式被重设过”的提示 */
+    seen: () => after(api.post(url('seen')))
+  }
+}
+
+/** 地址里 # 后面的链接：[哪一种, 钥匙]，没有就是空的。login 是登录链接，invite 是邀请或重设后重新登记 */
+export const linkIn = (hash = location.hash) => /^#(login|invite)=([\w-]+)$/.exec(hash)?.slice(1) ?? []
+
+/** 凭邀请链接加入。登录页见到 #invite= 就用它，先 look 给人看清楚是谁，点了再 accept */
+export const createJoin = ({ api }, key, { reactive = x => x, keys = browser } = {}) => {
+  const s = reactive({ invited: null })
+  return {
+    s, canUse: () => keys.canUse(),
+    /** { site, name, kind, until, now }，now 是这个浏览器现在登录着的人，没有就是空文字 */
+    async look() { s.invited = await api.post('/admin/invite', { key }) },
+    /** 登记通行密钥，成功就登录了 */
+    async accept() {
+      const { id, options } = await api.post('/admin/invite/start', { key })
+      await api.post('/admin/invite/finish', { key, id, credential: await keys.create(options) })
+    }
+  }
+}
+
+/** 管理用户。要有 login:read */
+export const createUsers = ({ api }, { reactive = x => x } = {}) => {
+  const s = reactive({ items: [], more: false, roles: false, ready: true, text: '' })
+  const get = skip => s.text.trim() ? api.post('/admin/users/find', { text: s.text.trim(), skip }) : api.get('/admin/users', { skip })
+  const load = async () => { Object.assign(s, await get(0)) }
+  const act = what => async (id, body) => { const got = await api.post(`/admin/users/${id}${what}`, body); await load(); return got }
+  return {
+    s, load,
+    async next() { const got = await get(s.items.length); Object.assign(s, got, { items: [...s.items, ...got.items] }) },
+    /** 返回 { id, link }，链接只有这一次看得到 */
+    async add(name) { const got = await api.post('/admin/users', { name }); await load(); return got },
+    rename: (id, name) => act('')(id, { name }),
+    invite: act('/invite'), disable: act('/disable'), enable: act('/enable'), remove: act('/remove'), logout: act('/logout'), reset: act('/reset'),
+    owner: (id, owner) => act('/owner')(id, { owner })
   }
 }

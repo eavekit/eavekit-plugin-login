@@ -1,16 +1,18 @@
-"""登录。对外只回答一件事：这个请求是不是站长，最近一次验证是什么时候。
+"""登录。对外只回答一件事：这个请求是谁、最近一次验证是什么时候。有哪些用户在 people.py。
 
 进门有两条路：通行密钥（指纹、面容、锁屏密码），或服务器上生成的一次性链接加动态验证码。
 没有密码，也就没有密码可以泄露。
 """
+import logging
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from threading import Lock
 from urllib.parse import urlsplit
 
 import segno
 from sqlalchemy import and_, delete, func, not_, select, true, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sunlatch import totp
 from sunlatch.once import Once
@@ -18,8 +20,9 @@ from sunlatch.passkey import Passkeys, Refused, Site, Stored
 from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
 
 from .asked import Asked
-from .store import Authenticator, LoginSession, LoginTicket, Passkey, digest, now_ms
+from .store import FIRST, GONE, ON, Link, LoginSession, LoginTicket, Passkey, Shelf, User, UserPasskey, UserSession, digest, now_ms
 
+log = logging.getLogger("eavekit.login")
 COOKIE = "__Host-login"
 MINUTES_5 = 5 * 60 * 1000
 SEEN_EVERY = 10 * 60 * 1000
@@ -34,6 +37,12 @@ class Here:
     verified: int  # 最近一次验证身份，毫秒
     way: str  # 那一次用的哪种方式
     recent: bool  # 刚用认可的方式验证过
+    user: int = 0
+    old: bool = False
+
+    @property
+    def shelf(self) -> Shelf:
+        return Shelf(self.user, self.old)
 
 
 def new_key() -> str:
@@ -41,25 +50,25 @@ def new_key() -> str:
 
 
 class Tries:
-    """连着试错几次就要歇一会。先占一次，对了再还回去，同时来很多次也绕不过。"""
+    """同一个人连着试错几次就要歇一会，别人不受影响。先占一次，对了再还回去，同时来很多次也绕不过。"""
     def __init__(self, limit: int, seconds: float, clock=time.monotonic):
         self.limit, self.seconds, self.clock = limit, seconds, clock
-        self._wrong: list[float] = []
+        self._wrong: dict[int, list[float]] = {}
         self._lock = Lock()
 
-    def begin(self) -> float | None:
+    def begin(self, who: int) -> float | None:
         with self._lock:
             now = self.clock()
-            self._wrong = [t for t in self._wrong if t > now - self.seconds]
-            if len(self._wrong) >= self.limit:
+            wrong = self._wrong[who] = [t for t in self._wrong.get(who, ()) if t > now - self.seconds]
+            if len(wrong) >= self.limit:
                 return None
-            self._wrong.append(now)
+            wrong.append(now)
             return now
 
-    def right(self, began: float) -> None:
+    def right(self, who: int, began: float) -> None:
         with self._lock:
-            if began in self._wrong:
-                self._wrong.remove(began)
+            if began in self._wrong.get(who, ()):
+                self._wrong[who].remove(began)
 
 
 class Doors:
@@ -100,11 +109,10 @@ class Doors:
         """范围写在设置的声明里，存着的不合范围时读到的是默认值。"""
         return self.host.setting("login_days")
 
-    @property
-    def _alive(self):
+    def _alive(self, table):
         """还算数的登录：没到期，也没有太久不用。"""
         idle = self.host.setting("login_idle_days")
-        return and_(LoginSession.until > now_ms(), LoginSession.seen > now_ms() - idle * 86_400_000 if idle else true())
+        return and_(table.until > now_ms(), table.seen > now_ms() - idle * 86_400_000 if idle else true())
 
     @property
     def verify_ways(self) -> tuple[str, ...]:
@@ -114,74 +122,143 @@ class Doors:
 
     @property
     def site(self) -> Site:
-        # 域名和 user_id 定了就不能改，改了登记过的通行密钥全都用不了
-        return Site(urlsplit(self.origin).hostname or "", self.origin, self.host.setting("login_site"), b"owner", self.host.setting("login_owner"))
+        # 域名定了就不能改，改了登记过的通行密钥全都用不了
+        return Site(urlsplit(self.origin).hostname or "", self.origin, self.host.setting("login_site"), b"", "")
+
+    def site_for(self, who: User) -> Site:
+        """登记时用。handle 也不能改；每个人的不一样，一样的话同一台设备上后登记的会顶掉先登记的。"""
+        return replace(self.site, user_id=base64url_to_bytes(who.handle), user_name=self.name_of(who))
+
+    def name_of(self, who: User) -> str:
+        return f"已删除的用户 {who.id}" if who.state == GONE else who.name or self.host.setting("login_owner")
 
     # ---------- 一次性链接 ----------
-    def new_ticket(self, db: Session) -> str:
-        db.execute(delete(LoginTicket))  # 同时只有一个链接有效
+    def new_ticket(self, db: Session, who: User) -> str:
+        """每人同时只有一个链接有效。"""
         key = new_key()
-        db.add(LoginTicket(hash=digest(key), until=now_ms() + MINUTES_5))
+        self.drop_links(db, who)
+        db.add(LoginTicket(hash=digest(key), until=now_ms() + MINUTES_5) if who.old
+               else Link(hash=digest(key), user_id=who.id, kind="login", until=now_ms() + MINUTES_5))
         return key
 
-    def use_ticket(self, db: Session, key: str) -> bool:
-        return db.execute(delete(LoginTicket).where(LoginTicket.hash == digest(key), LoginTicket.until > now_ms())).rowcount == 1
+    def drop_links(self, db: Session, who: User) -> None:
+        db.execute(delete(Link).where(Link.user_id == who.id))
+        if who.old:
+            db.execute(delete(LoginTicket))
+
+    def use_ticket(self, db: Session, key: str) -> User | None:
+        """删得掉的那个才算拿到，同时来两个也只有一个成。返回是谁的。"""
+        hash = digest(key)
+        who = db.scalar(select(User).join(Link, Link.user_id == User.id).where(Link.hash == hash, Link.kind == "login", Link.until > now_ms()))
+        if who:
+            return who if db.execute(delete(Link).where(Link.hash == hash)).rowcount == 1 and who.state == ON else None
+        got = db.execute(delete(LoginTicket).where(LoginTicket.hash == hash, LoginTicket.until > now_ms())).rowcount == 1
+        return self.first(db) if got else None
 
     # ---------- 登录状态 ----------
-    def open_session(self, db: Session, device: str, way: str) -> str:
-        key = new_key()
-        db.add(LoginSession(hash=digest(key), device=device, way=way, until=now_ms() + self.days * 86_400_000))
+    def first(self, db: Session) -> User | None:
+        """老的四张表是谁的。他不再用老表以后，里面剩下的谁的也不算。"""
+        return db.scalar(select(User).where(User.old, User.state == ON))
+
+    def enter(self, db: Session, id: int) -> User | None:
+        """准备让他登录：占住他这一行再看能不能登录，正在停用他的要等一等，或者让他等。"""
+        return db.scalar(select(User).where(User.id == id, User.state == ON).with_for_update().execution_options(populate_existing=True))
+
+    def open_session(self, db: Session, who: User, device: str, way: str) -> str:
+        key, shelf = new_key(), Shelf(who.id, who.old)
+        db.add(shelf.sessions(hash=digest(key), device=device, way=way, until=now_ms() + self.days * 86_400_000, **shelf.own))
         return key
 
-    def identify(self, db: Session, key: str | None) -> tuple[Here | None, bool]:
-        """第二个值表示该更新“最近使用”了。"""
-        row = key and db.scalar(select(LoginSession).where(LoginSession.hash == digest(key), self._alive))
-        return (Here(row.id, row.verified, row.way, self._recent(db, row)), row.seen < now_ms() - SEEN_EVERY) if row else (None, False)
+    def leave(self, db: Session, key: str | None) -> None:
+        """这个浏览器里原来的登录退出。"""
+        for table in (UserSession, LoginSession) if key else ():
+            db.execute(delete(table).where(table.hash == digest(key)))
 
-    def _recent(self, db: Session, row: LoginSession) -> bool:
+    def identify(self, db: Session, key: str | None) -> tuple[Here | None, User | None, bool]:
+        """第三个值表示该更新“最近使用”了。"""
+        for table in (UserSession, LoginSession) if key else ():
+            if row := db.scalar(select(table).where(table.hash == digest(key), self._alive(table))):
+                who = self.first(db) if table is LoginSession else db.get(User, row.user_id)
+                if not who or who.state != ON or who.old != (table is LoginSession):
+                    break
+                shelf = Shelf(who.id, who.old)
+                return Here(row.id, row.verified, row.way, self._recent(db, shelf, row), who.id, who.old), who, row.seen < now_ms() - SEEN_EVERY
+        return None, None, False
+
+    def _recent(self, db: Session, shelf: Shelf, row) -> bool:
         """刚用认可的方式验证过。还没有可用的方式时，刚登录进来的也算，不然没法登记第一个。"""
         ways = self.verify_ways
         if not ways or row.verified <= now_ms() - MINUTES_5:
             return False
-        return row.way in ways or not (("code" in ways and self.has_code(db)) or ("passkey" in ways and self.has_passkey(db)))
+        return row.way in ways or not (("code" in ways and self.has_code(db, shelf)) or ("passkey" in ways and self.has_passkey(db, shelf)))
 
-    def touch(self, db: Session, sid: str) -> None:
-        db.execute(update(LoginSession).where(LoginSession.id == sid).values(seen=now_ms()))
+    def touch(self, db: Session, here: Here) -> None:
+        table = here.shelf.sessions
+        db.execute(update(table).where(table.id == here.id).values(seen=now_ms()))
 
-    def confirm(self, db: Session, sid: str, way: str) -> None:
-        db.execute(update(LoginSession).where(LoginSession.id == sid).values(verified=now_ms(), way=way))
+    def confirm(self, db: Session, here: Here, way: str) -> None:
+        table = here.shelf.sessions
+        db.execute(update(table).where(table.id == here.id).values(verified=now_ms(), way=way))
 
-    def close(self, db: Session, sid: str) -> bool:
-        return db.execute(delete(LoginSession).where(LoginSession.id == sid)).rowcount == 1
+    def close(self, db: Session, shelf: Shelf, sid: str) -> bool:
+        table = shelf.sessions
+        return db.execute(delete(table).where(table.id == sid, shelf.mine(table))).rowcount == 1
 
-    def close_others(self, db: Session, sid: str) -> int:
-        return db.execute(delete(LoginSession).where(LoginSession.id != sid)).rowcount
+    def close_any(self, db: Session, sid: str) -> bool:
+        return any([db.execute(delete(t).where(t.id == sid)).rowcount for t in (UserSession, LoginSession)])
+
+    def close_all(self, db: Session, shelf: Shelf, but: str = "") -> int:
+        table = shelf.sessions
+        return db.execute(delete(table).where(shelf.mine(table), table.id != but)).rowcount
 
     def sweep(self, db: Session) -> None:
-        db.execute(delete(LoginSession).where(not_(self._alive)))
-        db.execute(delete(LoginTicket).where(LoginTicket.until < now_ms()))
+        for table in (UserSession, LoginSession):
+            db.execute(delete(table).where(not_(self._alive(table))))
+        for table in (Link, LoginTicket):
+            db.execute(delete(table).where(table.until < now_ms()))
 
-    def reset(self, db: Session) -> None:
-        """手机丢了用：所有登录方式和登录状态全部作废，从一次性链接重新开始。"""
-        for table in (LoginSession, LoginTicket, Passkey, Authenticator):
-            db.execute(delete(table))
+    def clear(self, db: Session, who: User) -> None:
+        """手机丢了用：这个人的登录方式、设备和链接全部作废，从链接重新开始。"""
+        shelf = Shelf(who.id, who.old)
+        for table in (shelf.sessions, shelf.keys):
+            db.execute(delete(table).where(shelf.mine(table)))
+        db.execute(delete(shelf.codes).where(shelf.codes.id == shelf.code_id))
+        self.drop_links(db, who)
 
-    def account(self, db: Session, here: Here) -> dict:
+    def move(self, db: Session, who: User) -> None:
+        """把他的登录数据从老表搬走，不再搬回去。换回旧版时老表是空的，他就不会又成了站长。"""
+        old, new = Shelf(who.id, True), Shelf(who.id, False)
+        for a, b, more in ((old.sessions, new.sessions, new.own), (old.keys, new.keys, new.own), (old.codes, new.codes, {"id": who.id})):
+            for row in db.scalars(select(a)).all():
+                db.add(b(**{c.key: getattr(row, c.key) for c in a.__table__.columns} | more))
+            db.execute(delete(a))
+        db.execute(delete(LoginTicket))
+        who.old = False
+        db.flush()
+
+    def account(self, db: Session, who: User, here: Here) -> dict:
+        keys, shelf = here.shelf.keys, here.shelf
         return {
-            "recent": here.recent, "code": self.has_code(db), "ways": self.ways, "verify_ways": self.verify_ways,
-            "passkeys": [{"id": k.id, "name": k.name, "created": k.created, "used": k.used} for k in db.scalars(select(Passkey).order_by(Passkey.created))],
-            "sessions": [{**s, "here": s["id"] == here.id} for s in self.devices(db)]}
+            "id": who.id, "name": self.name_of(who), "reset": {"at": who.reset_at, "by": self.named(db, who.reset_by)} if who.reset_at else None,
+            "recent": here.recent, "code": self.has_code(db, shelf), "ways": self.ways, "verify_ways": self.verify_ways,
+            "passkeys": [{"id": k.id, "name": k.name, "created": k.created, "used": k.used} for k in db.scalars(select(keys).where(shelf.mine(keys)).order_by(keys.created))],
+            "sessions": [{**s, "here": s["id"] == here.id} for s in self.devices(db, shelf)]}
 
-    def devices(self, db: Session) -> list[dict]:
-        rows = db.scalars(select(LoginSession).where(self._alive).order_by(LoginSession.seen.desc()))
+    def named(self, db: Session, id: int | None) -> str:
+        who = id and db.get(User, id)
+        return self.name_of(who) if who else ""
+
+    def devices(self, db: Session, shelf: Shelf) -> list[dict]:
+        table = shelf.sessions
+        rows = db.scalars(select(table).where(shelf.mine(table), self._alive(table)).order_by(table.seen.desc()))
         return [{"id": s.id, "device": s.device, "created": s.created, "seen": s.seen, "way": s.way} for s in rows]
 
     # ---------- 动态验证码 ----------
-    def has_code(self, db: Session) -> bool:
-        return "code" in self.ways and db.get(Authenticator, 1) is not None
+    def has_code(self, db: Session, shelf: Shelf) -> bool:
+        return "code" in self.ways and db.get(shelf.codes, shelf.code_id) is not None
 
-    def check_code(self, db: Session, code: str) -> bool:
-        row = db.get(Authenticator, 1, with_for_update=True)
+    def check_code(self, db: Session, shelf: Shelf, code: str) -> bool:
+        row = db.get(shelf.codes, shelf.code_id, with_for_update=True)
         try:
             secret = row and self.kit.service("vault").open("login.code", row.sealed)
         except ValueError:  # 钥匙换过，或者被改过
@@ -191,54 +268,95 @@ class Doors:
             row.step = step
         return bool(step)
 
-    def start_code(self) -> dict:
+    def start_code(self, who: int) -> dict:
         secret = totp.new_secret()
         link = totp.link(secret, self.site.name, self.site.rp_id)
-        return {"id": self.secrets.put(secret), "secret": secret, "link": link, "picture": segno.make(link, error="m").svg_data_uri(scale=5, border=3, light="#fff")}
+        return {"id": self.secrets.put((who, secret)), "secret": secret, "link": link, "picture": segno.make(link, error="m").svg_data_uri(scale=5, border=3, light="#fff")}
 
-    def save_code(self, db: Session, key: str, code: str) -> str | None:
+    def save_code(self, db: Session, shelf: Shelf, key: str, code: str) -> str | None:
         """确认手机上的码对得上才启用。输错了返回新的编号，可以接着试。"""
-        secret = self.secrets.take(key)
-        if not secret:
+        who, secret = self.secrets.take(key) or (0, "")
+        if not secret or who != shelf.id:
             raise Refused("操作超时，请重新开始")
         step = totp.match(secret, code)
         if not step:
-            return self.secrets.put(secret)
-        db.merge(Authenticator(id=1, sealed=self.kit.service("vault").seal("login.code", secret), step=step, created=now_ms()))
+            return self.secrets.put((who, secret))
+        db.merge(shelf.codes(id=shelf.code_id, sealed=self.kit.service("vault").seal("login.code", secret), step=step, created=now_ms()))
 
-    def drop_code(self, db: Session) -> None:
-        db.execute(delete(Authenticator))
+    def drop_code(self, db: Session, shelf: Shelf) -> None:
+        db.execute(delete(shelf.codes).where(shelf.codes.id == shelf.code_id))
 
     # ---------- 通行密钥 ----------
-    def has_passkey(self, db: Session) -> bool:
-        return "passkey" in self.ways and db.scalar(select(Passkey.id).limit(1)) is not None
+    def has_passkey(self, db: Session, shelf: Shelf) -> bool:
+        return "passkey" in self.ways and db.scalar(select(shelf.keys.id).where(shelf.mine(shelf.keys)).limit(1)) is not None
 
-    def start_passkey(self, db: Session, here: Here) -> dict:
-        return self.passkeys.start_add(self.site, db.scalars(select(Passkey.id)), here.id)
+    def count_passkeys(self, db: Session, shelf: Shelf) -> int:
+        return db.scalar(select(func.count()).select_from(shelf.keys).where(shelf.mine(shelf.keys)))
 
-    def save_passkey(self, db: Session, here: Here, key: str, credential: dict, name: str) -> None:
-        if db.scalar(select(func.count()).select_from(Passkey)) >= 20:
+    def start_passkey(self, db: Session, who: User, bind: str) -> dict:
+        """bind 是发给谁：登录着的是会话编号，凭链接来的是链接的指纹。"""
+        shelf = Shelf(who.id, who.old)
+        return self.passkeys.start_add(self.site_for(who), db.scalars(select(shelf.keys.id).where(shelf.mine(shelf.keys))), bind)
+
+    def prove_passkey(self, who: User, bind: str, key: str, credential: dict):
+        """核对登记的结果，不连数据库。"""
+        return self.passkeys.finish_add(self.site_for(who), key, credential, bind)
+
+    def save_passkey(self, db: Session, who: User, got, name: str) -> None:
+        """要先占住 login_state，别人同时在登记的就排队。"""
+        shelf = Shelf(who.id, who.old)
+        if self.count_passkeys(db, shelf) >= 20:
             raise Refused("通行密钥数量已达上限，请先删除部分密钥")
-        got = self.passkeys.finish_add(self.site, key, credential, here.id)
-        db.merge(Passkey(id=got.id, public_key=bytes_to_base64url(got.public_key), count=got.count, name=name, created=now_ms(), used=now_ms()))
+        if self._key(db, got.id)[0]:  # 编号由设备给，能伪造。有了的绝不能盖掉，那可能是别人的
+            raise Refused("此设备已添加过通行密钥")
+        db.add(shelf.keys(id=got.id, public_key=bytes_to_base64url(got.public_key), count=got.count, name=name, created=now_ms(), used=now_ms(), **shelf.own))
+        try:
+            db.flush()
+        except IntegrityError as e:
+            raise Refused("此设备已添加过通行密钥") from e
+
+    def _key(self, db: Session, kid: str, lock: bool = False):
+        """按编号找通行密钥，和它是谁的。"""
+        for table in (UserPasskey, Passkey) if kid.isascii() else ():  # 编号只有英文字母，别的 MySQL 比不了
+            if row := db.get(table, kid, with_for_update=lock):
+                who = db.scalar(select(User).where(User.old)) if table is Passkey else db.get(User, row.user_id)
+                return (row, who) if who and who.old == (table is Passkey) else (None, None)
+        return None, None
 
     def ask_passkey(self, purpose: str, sid: str = "") -> dict:
         """不列出有哪些密钥，免得没登录的人看出来。"""
         return self.passkeys.start_check(self.site, purpose, sid)
 
-    def check_passkey(self, db: Session, purpose: str, key: str, credential: dict, sid: str = "") -> str:
-        """通过就返回这个密钥的名字。"""
+    def check_passkey(self, db: Session, purpose: str, key: str, credential: dict, sid: str = "", only: int | None = None) -> tuple[int, str]:
+        """通过就返回是谁的、这个密钥的名字。only 是只认这个人的，重新验证时用：拿自己的钥匙不能证明是别人。"""
+        found = {}
+
         def find(kid: str) -> Stored | None:
-            row = db.get(Passkey, kid, with_for_update=True) if kid.isascii() else None  # 编号只有英文字母，别的 MySQL 比不了
-            return row and Stored(base64url_to_bytes(row.public_key), row.count)
+            row, who = self._key(db, kid, lock=True)
+            if not row or only not in (None, who.id) or not self._same_handle(who, credential):
+                return None
+            found.update(row=row, who=who.id)
+            return Stored(base64url_to_bytes(row.public_key), row.count)
 
-        kid, count = self.passkeys.finish_check(self.site, purpose, key, credential, find, sid)
-        row = db.get(Passkey, kid)
+        _, count = self.passkeys.finish_check(self.site, purpose, key, credential, find, sid)
+        row = found["row"]
         row.count, row.used = count, now_ms()
-        return row.name
+        return found["who"], row.name
 
-    def name_passkey(self, db: Session, pid: str, name: str) -> bool:
-        return pid.isascii() and db.execute(update(Passkey).where(Passkey.id == pid).values(name=name)).rowcount == 1
+    @staticmethod
+    def _same_handle(who: User, credential: dict) -> bool:
+        """设备带回来的用户编号要对得上。最早那个账号的只记日志：很早以前登记的可能不一样，不能把站长挡在外面。"""
+        response = credential.get("response")
+        said = response.get("userHandle") if isinstance(response, dict) else None
+        if not said or said == who.handle:
+            return True
+        if who.handle == FIRST:
+            log.warning("最早那个账号的通行密钥带回来的用户编号和现在的不一样，照样放行")
+            return True
+        return False
 
-    def drop_passkey(self, db: Session, pid: str) -> bool:
-        return pid.isascii() and db.execute(delete(Passkey).where(Passkey.id == pid)).rowcount == 1
+    def name_passkey(self, db: Session, shelf: Shelf, pid: str, name: str) -> bool:
+        return pid.isascii() and db.execute(update(shelf.keys).where(shelf.keys.id == pid, shelf.mine(shelf.keys)).values(name=name)).rowcount == 1
+
+    def drop_passkey(self, db: Session, shelf: Shelf, pid: str) -> bool:
+        return pid.isascii() and db.execute(delete(shelf.keys).where(shelf.keys.id == pid, shelf.mine(shelf.keys))).rowcount == 1

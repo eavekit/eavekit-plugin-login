@@ -19,7 +19,13 @@ from webauthn.helpers import bytes_to_base64url
 
 from eavekit_login.asked import Asked
 from eavekit_login.device import device_name
+from eavekit_login.people import Member
 from eavekit_login.store import Base, LoginSession, now_ms
+
+
+def _cose(key):
+    n = key.secret.public_key().public_numbers()
+    return cbor2.dumps({1: 2, 3: -7, -1: 1, -2: n.x.to_bytes(32, "big"), -3: n.y.to_bytes(32, "big")})
 
 
 class Key:
@@ -38,8 +44,7 @@ class Key:
         return {"id": name, "rawId": name, "type": "public-key", "response": {k: bytes_to_base64url(v) for k, v in response.items()}}
 
     def create(self, options, verified=True):
-        n = self.secret.public_key().public_numbers()
-        cose = cbor2.dumps({1: 2, 3: -7, -1: 1, -2: n.x.to_bytes(32, "big"), -3: n.y.to_bytes(32, "big")})
+        cose = _cose(self)
         auth = self._auth(0x45 if verified else 0x41) + bytes(16) + struct.pack(">H", len(self.id)) + self.id + cose
         return self._out({"clientDataJSON": self._client("webauthn.create", options), "attestationObject": cbor2.dumps({"fmt": "none", "attStmt": {}, "authData": auth})})
 
@@ -373,7 +378,7 @@ def test_unused_devices_go_when_asked(admin, kit, site):
     unused(8)
     assert admin.get("/admin/account").status_code == 401
     with site.background() as db:
-        assert kit.service("login").sessions(db, None) == []
+        assert kit.service("login").sessions(db, Member()) == []
         kit.plugins[1].sweep(db)
         assert not db.scalars(select(LoginSession)).all()
 
@@ -411,7 +416,7 @@ def test_ability_for_other_plugins(admin, app, kit, site):
     assert admin.get("/who").status_code == admin.get("/risky").status_code == 403
     site.denied = set()
     with site.session() as db:
-        assert [s["id"] for s in login.sessions(db, None)] == [me["session"]]
+        assert [s["id"] for s in login.sessions(db, Member())] == [me["session"]]
         assert login.close(db, me["session"])
     assert admin.get("/who").status_code == 200
     with site.session() as db:

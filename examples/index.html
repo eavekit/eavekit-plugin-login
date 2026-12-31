@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>多人后台示例</title>
+<style>
+  :root { color-scheme: light dark; --ground: light-dark(#f6f5f1, #16191b); --tile: light-dark(#fff, #1f2427); --ink: light-dark(#1f2a2e, #e8e6e1); --soft: light-dark(#5b666b, #a9b2b5); --line: light-dark(#d8d5cc, #3a4347) }
+  body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.6 system-ui, "Noto Sans CJK SC", "Microsoft YaHei", sans-serif }
+  header { padding: 12px 20px; border-bottom: 1px solid var(--line) }
+  main { padding: 20px; box-sizing: border-box; max-width: 900px }
+  main > button, dialog button { font: inherit; min-height: 44px; padding: 0 14px }
+</style>
+<script type="importmap">{ "imports": { "vue": "/npm/vue/dist/vue.runtime.esm-browser.prod.js", "eavekit-web": "/npm/eavekit-web/index.js" } }</script>
+<body>
+<header>多人后台示例</header>
+<div id="app"></div>
+<script type="module">
+import { createApp, h, reactive } from 'vue'
+import { createKit } from 'eavekit-web'
+import { createLogin, linkIn } from '/web/index.js'
+import loginPage, { createJoinPage } from '/web/page.js'
+
+const send = async (method, path, body) => {
+  const got = await fetch(`/api${path}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) })
+  if (got.status === 428) { await login.verifyByPasskey(); return send(method, path, body) } // 真的站点在这里弹出验证身份的框，可以选动态验证码
+  const data = await got.json().catch(() => ({}))
+  if (!got.ok) throw Object.assign(new Error(typeof data.detail === 'string' ? data.detail : '填写内容有误，请检查'), { status: got.status })
+  return data
+}
+const api = { get: (path, q = {}) => send('GET', `${path}?${new URLSearchParams(q)}`), post: (path, body) => send('POST', path, body ?? {}) }
+const host = { api, zone: 'Asia/Shanghai' }
+const login = createLogin(host), at = reactive({ page: '', wrong: '' })
+const [kind, key] = linkIn()
+history.replaceState(null, '', '/') // 链接不留在地址栏和历史记录里
+const home = () => location.replace('/')
+
+const kit = createKit({ host, plugins: [loginPage(host)] })
+const Account = kit.arrange({}).find(x => x.places.includes('page')).block.component
+const Join = kind === 'invite' && createJoinPage(host, key, { done: home })
+
+// 登录页：正式站点自己写，这里只有最少的几样
+const Door = { render: () => h('div', [h('h2', '登录'), h('p', { role: 'alert' }, at.wrong),
+  h('button', { onClick: () => login.byPasskey().then(home, e => { at.wrong = e.message }) }, '使用通行密钥登录')]) }
+
+if (Join) at.page = 'join'
+else {
+  try {
+    if (kind === 'login' && !await login.byLink(key)) throw new Error('请输入动态验证码（示例没有做这一步）')
+    await login.load()
+    at.page = 'account'
+  } catch (e) { at.wrong = e.status === 401 && !kind ? '' : e.message; at.page = 'door' }
+}
+createApp({ render: () => h('main', at.page && h({ join: Join, account: Account, door: Door }[at.page], { place: 'page' })) }).mount('#app')
+</script>
