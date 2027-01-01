@@ -132,6 +132,25 @@ def test_links_follow_the_senders_rights(town):
     assert town.accept(link)[2].status_code == 401
 
 
+def test_reset_takes_the_links_they_sent(town):
+    """在网页上重设一个人，他发给别人的邀请和重新登记的链接一起作废，别人发的不受影响。"""
+    helper, one, _ = town.member("李四")
+    town.give(helper, town.role("管人", "login:read", "login:manage", "login:reset"))
+    other, _, _ = town.member("王五")
+    links = [town.invite("赵六", one)[1], one.post(f"/admin/users/{other}/reset").json()["link"].split("#invite=")[1]]
+    _, mine = town.invite("孙七")
+    assert town.owner.post(f"/admin/users/{helper}/reset").status_code == 200
+    assert [town.accept(k)[2].status_code for k in (*links, mine)] == [401, 401, 200]
+
+
+def test_sign_in_code_after_reset(town):
+    """重设之前拿到、还没用掉的授权码，重设后换不成。"""
+    id, one, _ = town.member("李四")
+    town.give(id, town.role("应用", "sso:use"))
+    code = town.sso_code(one)
+    assert town.owner.post(f"/admin/users/{id}/reset").status_code == 200 and town.swap(code) == "invalid_grant"
+
+
 def test_first_user_steps_down(town):
     """在权限插件里不再是站长，当场就从老表搬走。"""
     id, one, _ = town.member("李四")

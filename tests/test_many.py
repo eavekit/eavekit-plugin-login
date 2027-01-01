@@ -493,6 +493,70 @@ def test_reset_takes_those_just_signing_in(crowd, monkeypatch, way):
         assert not [r for r in rows(town, UserSession.user_id) if r[0] == id]
 
 
+def test_reset_on_the_server_takes_the_links_they_sent(town):
+    boss, one, _ = town.member("李四")
+    town.owner.post(f"/admin/users/{boss}/owner", json={"owner": True})
+    links = [town.invite("王五", one)[1], town.invite("赵六")[1]]
+    assert run(town, "reset", user=boss) == 0
+    assert [town.accept(k)[2].status_code for k in links] == [401, 200]
+
+
+def test_reset_called_by_the_site_takes_a_passkey_being_added(crowd, monkeypatch):
+    """站点自己写的命令直接调 reset：正好在添加的通行密钥也要清掉。"""
+    town, save, saved = crowd, Doors.save_passkey, threading.Event()
+
+    def slowly(*args):
+        save(*args)
+        saved.set()
+        time.sleep(0.3)
+
+    key, start = town.key(), town.owner.post("/admin/account/passkeys/start").json()
+    body = {"id": start["id"], "credential": key.create(start["options"])}
+    monkeypatch.setattr(Doors, "save_passkey", slowly)
+
+    def reset():
+        assert saved.wait(10)
+        with town.site.session() as db:
+            town.kit.service("login").reset(db, 1)
+            db.commit()
+        return 200
+
+    assert together(status(lambda: town.owner.post("/admin/account/passkeys", json=body)), reset) == [201, 200]
+    assert not rows(town, Passkey.id) and town.owner.get("/admin/account").status_code == 401
+
+
+@pytest.mark.parametrize("way", ["passkey", "link"])
+@pytest.mark.parametrize("how", ["disable", "owner"])
+def test_first_user_changed_while_signing_in(crowd, monkeypatch, way, how):
+    """最早的账号正在登录时被停用或取消站长：两边都做得完，不互相等。"""
+    town, enter, move = crowd, Doors.enter, Doors.move
+    if town.site.eng.dialect.name == "sqlite":
+        pytest.skip("SQLite 一次只有一个能写，没有互相等")
+    boss, one, _ = town.member("李四")
+    town.owner.post(f"/admin/users/{boss}/owner", json={"owner": True})
+    key, start = town.key(), town.owner.post("/admin/account/passkeys/start").json()
+    assert town.owner.post("/admin/account/passkeys", json={"id": start["id"], "credential": key.create(start["options"])}).status_code == 201
+    browser, link = town.browser(), town.link()
+
+    def enter_slowly(*args):
+        time.sleep(0.3)
+        return enter(*args)
+
+    def move_slowly(self, db, who):
+        db.flush()
+        time.sleep(0.4)
+        return move(self, db, who)
+
+    monkeypatch.setattr(Doors, "enter", enter_slowly)
+    monkeypatch.setattr(Doors, "move", move_slowly)
+    sign_in = (lambda: town.by_key(key, browser)[1]) if way == "passkey" else (lambda: browser.post("/admin/login", json={"key": link}))
+    got = together(status(sign_in), status(lambda: one.post(f"/admin/users/1/{how}", json={"owner": False} if how == "owner" else None)))
+    assert got[1] == 200 and got[0] in (200, 401, 403), got
+    assert not rows(town, LoginSession.id) and not rows(town, Passkey.id)
+    if how == "disable":
+        assert browser.get("/admin/account").status_code == 401
+
+
 def test_site_that_lets_everyone_do_everything(tmp_path):
     """单人站点的 can 常常固定返回“有”。加人时要拦下来，已经有了几个人的只让站长登录。"""
     class Loose(Many):

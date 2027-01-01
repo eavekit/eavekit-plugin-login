@@ -146,6 +146,10 @@ class Doors:
         if who.old:
             db.execute(delete(LoginTicket))
 
+    def drop_sent(self, db: Session, who: User) -> None:
+        """他发给别人的邀请和重新登记的链接作废，要由别人重新发。"""
+        db.execute(delete(Link).where(Link.made_by == who.id))
+
     def use_ticket(self, db: Session, key: str) -> User | None:
         """删得掉的那个才算拿到，同时来两个也只有一个成。返回是谁的。"""
         hash = digest(key)
@@ -217,18 +221,28 @@ class Doors:
         for table in (Link, LoginTicket):
             db.execute(delete(table).where(table.until < now_ms()))
 
+    def hold(self, db: Session, who: User) -> None:
+        """改他的状态或搬走他的数据之前先占住钥匙和链接，次序和登录时一样，才不会和正在登录的互相等。"""
+        keys = Shelf(who.id, who.old).keys
+        db.execute(select(keys.id).where(Shelf(who.id, who.old).mine(keys)).with_for_update()).all()
+        db.execute(select(Link.hash).where(Link.user_id == who.id).with_for_update()).all()
+        if who.old:
+            db.execute(select(LoginTicket.hash).with_for_update()).all()
+
     def clear(self, db: Session, who: User) -> None:
-        """手机丢了用：这个人的登录方式、设备和链接全部作废，从链接重新开始。"""
+        """手机丢了用：这个人的登录方式、设备和链接全部作废，从链接重新开始。他发给别人的链接也作废。要先占住 login_state。"""
         # 次序和登录时一样：先钥匙和链接，再占住用户这一行，最后才是设备。正在登录的等他登完一起清，也不会互相等
         shelf = Shelf(who.id, who.old)
         db.execute(delete(shelf.keys).where(shelf.mine(shelf.keys)))
         self.drop_links(db, who)
+        self.drop_sent(db, who)
         db.execute(select(User.id).where(User.id == who.id).with_for_update())
         db.execute(delete(shelf.codes).where(shelf.codes.id == shelf.code_id))
         db.execute(delete(shelf.sessions).where(shelf.mine(shelf.sessions)))
 
     def move(self, db: Session, who: User) -> None:
         """把他的登录数据从老表搬走，不再搬回去。换回旧版时老表是空的，他就不会又成了站长。"""
+        self.hold(db, who)
         old, new = Shelf(who.id, True), Shelf(who.id, False)
         for a, b, more in ((old.sessions, new.sessions, new.own), (old.keys, new.keys, new.own), (old.codes, new.codes, {"id": who.id})):
             for row in db.scalars(select(a)).all():

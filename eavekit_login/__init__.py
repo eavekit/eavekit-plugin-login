@@ -125,7 +125,6 @@ class Login(Plugin):
 
     def reset(self, args) -> int:
         def do(db):
-            self.users.turn(db)
             self.guard.reset(db, args.user)
             return f"已清除用户 {args.user} 的登录方式。请运行 login link {args.user} 生成登录链接"
 

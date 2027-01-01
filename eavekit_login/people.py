@@ -238,8 +238,9 @@ class People:
         self._start(db, me, MANAGE, leaving=id)
         who = self._whom(db, me, id, ON)
         self._keep_owner(db, id)
+        self.doors.hold(db, who)
         self.doors.drop_links(db, who)
-        db.execute(delete(Link).where(Link.made_by == id))  # 他发给别人的也作废，重新启用以后不会又能用
+        self.doors.drop_sent(db, who)  # 重新启用以后也不会又能用
         who.state, who.changed = OFF, now_ms()
         self.doors.close_all(db, Shelf(who.id, who.old))
         if who.old:
@@ -285,6 +286,7 @@ class People:
         who = self._whom(db, me, id, ON)
         if not owner:
             self._keep_owner(db, id)
+        self.doors.hold(db, who)
         who.owner, who.changed = owner, now_ms()
         self.settle(db)
 

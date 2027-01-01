@@ -103,4 +103,5 @@ class Guard:
 
     def reset(self, db: Session, user: int | None = None) -> None:
         """手机丢了用：清掉这个人所有登录方式和登录的设备。有多个用户时要写编号，不会清掉别人的。不提交。"""
+        self.users.turn(db)  # 正在添加登录方式的先做完，再一起清掉
         self.doors.clear(db, self.users.pick(db, user))
