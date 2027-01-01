@@ -13,7 +13,8 @@ from test_login import turn_on_code
 from webauthn.helpers import bytes_to_base64url
 
 from eavekit_login.people import People
-from eavekit_login.store import Base, LoginSession, Passkey, User, UserPasskey, UserSession, now_ms
+from eavekit_login.service import Doors
+from eavekit_login.store import Base, LoginSession, Passkey, User, UserCode, UserPasskey, UserSession, now_ms
 
 
 @pytest.fixture
@@ -390,6 +391,106 @@ def test_two_owners_disable_each_other(crowd, monkeypatch):
             assert len(town.site.who_can(db, "x")) == 1
         if got[0] != 200:  # 站长被停用了，从服务器恢复
             break
+
+
+def test_links_need_an_able_sender(town):
+    """发链接的人停用了，他发的邀请和重设链接都作废，重新启用也不会活过来。"""
+    boss, one, key = town.member("李四")
+    assert town.owner.post(f"/admin/users/{boss}/owner", json={"owner": True}).status_code == 200
+    id, _, _ = town.member("王五")
+    again = one.post(f"/admin/users/{id}/reset").json()["link"].split("#invite=")[1]
+    other, link = town.invite("赵六", one)
+    assert town.owner.post(f"/admin/users/{boss}/disable").status_code == 200
+    for n in range(2):  # 每次换个来源，免得先被限次数
+        assert [town.accept(k, browser=town.browser(f"203.0.113.{n}"))[2].status_code for k in (again, link)] == [401, 401]
+        town.owner.post(f"/admin/users/{boss}/enable")
+    # 没停用，只是不再是站长
+    one = town.by_key(key)[0]
+    link = one.post(f"/admin/users/{other}/invite").json()["link"].split("#invite=")[1]
+    assert town.owner.post(f"/admin/users/{boss}/owner", json={"owner": False}).status_code == 200
+    assert town.accept(link)[2].status_code == 401 and users(town.owner)["赵六"]["state"] == "waiting"
+    # 站长重新发的能用，通知也给站长
+    link = town.owner.post(f"/admin/users/{other}/invite").json()["link"].split("#invite=")[1]
+    assert town.accept(link)[2].status_code == 200
+
+
+def test_owners_hear_of_everyone_who_joins(town):
+    boss, one, _ = town.member("李四")
+    town.owner.post(f"/admin/users/{boss}/owner", json={"owner": True})
+    town.accept(town.invite("王五", one)[1])
+    town.kit.settle()
+    assert any(to == [1, boss] and "王五 已接受邀请" in said for to, said in town.site.told)
+
+
+@pytest.mark.parametrize("how", ["reset", "close"])
+def test_nothing_added_after_signing_out(crowd, monkeypatch, how):
+    """等着添加登录方式的时候被重设或退出了，就不能再添加。"""
+    town = crowd
+    id, one, _ = town.member("李四")
+    other = town.browser()
+    assert other.post("/admin/login", json={"key": town.link(id)}).status_code == 200
+    key, turn, waiting = town.key(), People.turn, []
+    start = one.post("/admin/account/passkeys/start").json()
+    code = one.post("/admin/account/code/start").json()
+    bodies = {"passkeys": {"id": start["id"], "credential": key.create(start["options"])},
+              "code": {"step": code["id"], "code": totp.code_at(code["secret"], now_ms() // 30_000)}}
+
+    def slowly(self, db):
+        if waiting:
+            do = waiting.pop()
+            assert do().status_code == 200
+        return turn(self, db)
+
+    monkeypatch.setattr(People, "turn", slowly)
+    out = (lambda: town.owner.post(f"/admin/users/{id}/reset")) if how == "reset" else (lambda: other.post("/admin/account/sessions/close-others"))
+    for what, body in bodies.items():
+        waiting[:] = [out] if what == "passkeys" else []
+        assert one.post(f"/admin/account/{what}", json=body).status_code == 401, what
+    assert town.by_key(key)[1].status_code == 401 and not rows(town, UserCode.id)
+
+
+def test_no_code_added_after_signing_out(crowd, monkeypatch):
+    town = crowd
+    id, one, _ = town.member("李四")
+    code, turn, waiting = one.post("/admin/account/code/start").json(), People.turn, [1]
+
+    def slowly(self, db):
+        if waiting:
+            waiting.clear()
+            assert town.owner.post(f"/admin/users/{id}/reset").status_code == 200
+        return turn(self, db)
+
+    monkeypatch.setattr(People, "turn", slowly)
+    body = {"step": code["id"], "code": totp.code_at(code["secret"], now_ms() // 30_000)}
+    assert one.post("/admin/account/code", json=body).status_code == 401 and not rows(town, UserCode.id)
+
+
+@pytest.mark.parametrize("way", ["passkey", "link"])
+def test_reset_takes_those_just_signing_in(crowd, monkeypatch, way):
+    """正在登录的时候被重设：不论谁先谁后，最后都没有登录着的设备，也不会互相等。"""
+    town, enter = crowd, Doors.enter
+
+    def slowly(*args):
+        got = enter(*args)
+        time.sleep(0.15)
+        return got
+
+    monkeypatch.setattr(Doors, "enter", slowly)
+    for n in range(4):
+        id, _, key = town.member(f"某人{n}")
+        browser, link = town.browser(), town.link(id)
+        start = browser.post("/admin/login/passkey/start").json()
+        body = {"id": start["id"], "credential": key.get(start["options"])}
+        path, body = ("/admin/login/passkey", body) if way == "passkey" else ("/admin/login", {"key": link})
+
+        def reset(i=id):
+            time.sleep(0.05)
+            return town.owner.post(f"/admin/users/{i}/reset")
+
+        got = together(status(lambda b=browser, p=path, x=body: b.post(p, json=x)), status(reset))
+        assert got[1] == 200 and got[0] in (200, 401, 403), got
+        assert browser.get("/admin/account").status_code == 401
+        assert not [r for r in rows(town, UserSession.user_id) if r[0] == id]
 
 
 def test_site_that_lets_everyone_do_everything(tmp_path):

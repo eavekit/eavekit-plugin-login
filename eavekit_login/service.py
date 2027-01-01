@@ -219,11 +219,13 @@ class Doors:
 
     def clear(self, db: Session, who: User) -> None:
         """手机丢了用：这个人的登录方式、设备和链接全部作废，从链接重新开始。"""
+        # 次序和登录时一样：先钥匙和链接，再占住用户这一行，最后才是设备。正在登录的等他登完一起清，也不会互相等
         shelf = Shelf(who.id, who.old)
-        for table in (shelf.sessions, shelf.keys):
-            db.execute(delete(table).where(shelf.mine(table)))
-        db.execute(delete(shelf.codes).where(shelf.codes.id == shelf.code_id))
+        db.execute(delete(shelf.keys).where(shelf.mine(shelf.keys)))
         self.drop_links(db, who)
+        db.execute(select(User.id).where(User.id == who.id).with_for_update())
+        db.execute(delete(shelf.codes).where(shelf.codes.id == shelf.code_id))
+        db.execute(delete(shelf.sessions).where(shelf.mine(shelf.sessions)))
 
     def move(self, db: Session, who: User) -> None:
         """把他的登录数据从老表搬走，不再搬回去。换回旧版时老表是空的，他就不会又成了站长。"""

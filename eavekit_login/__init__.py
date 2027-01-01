@@ -77,7 +77,7 @@ class Login(Plugin):
         db.commit()
 
     def tell_joined(self, db, id, by, device):
-        self.kit.host.notify(db, [by], "login", "用户已加入", f"{self.doors.named(db, id)} 已接受邀请，设备：{device}。请确认是本人后再分配权限。")
+        self.kit.host.notify(db, sorted({by, *self.users.owners(db)}), "login", "用户已加入", f"{self.doors.named(db, id)} 已接受邀请，设备：{device}。请确认是本人后再分配权限。")
         db.commit()
 
     def tell_reset(self, db, id, by):

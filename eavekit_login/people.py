@@ -238,9 +238,10 @@ class People:
         self._start(db, me, MANAGE, leaving=id)
         who = self._whom(db, me, id, ON)
         self._keep_owner(db, id)
+        self.doors.drop_links(db, who)
+        db.execute(delete(Link).where(Link.made_by == id))  # 他发给别人的也作废，重新启用以后不会又能用
         who.state, who.changed = OFF, now_ms()
         self.doors.close_all(db, Shelf(who.id, who.old))
-        self.doors.drop_links(db, who)
         if who.old:
             self.doors.move(db, who)
 
@@ -313,7 +314,15 @@ class People:
     def invited(self, db: Session, key: str) -> tuple[Link, User] | None:
         """链接现在能不能用。只看，不用掉。"""
         want = or_(and_(Link.kind == "invite", User.state == WAITING), and_(Link.kind == "reset", User.state == ON))
-        return db.execute(select(Link, User).join(User, User.id == Link.user_id).where(Link.hash == digest(key), Link.until > now_ms(), want)).first()
+        found = db.execute(select(Link, User).join(User, User.id == Link.user_id).where(Link.hash == digest(key), Link.until > now_ms(), want)).first()
+        return found if found and self._may_send(db, *found) else None
+
+    def _may_send(self, db: Session, link: Link, who: User) -> bool:
+        """发链接的人现在还能不能发这一条。用的时候再核对一遍，和当面操作的规矩一样。"""
+        by = self.ready() and link.made_by and self.host.person(db, link.made_by)
+        if not by or not self.host.can(by, MANAGE if link.kind == "invite" else RESET) or not self.manages(db, link.made_by, who.id):
+            return False
+        return link.kind == "invite" or who.id not in self.owners(db)
 
     def join(self, db: Session, key: str, got: Any, name: str) -> tuple[User, Link] | None:
         """登记第一个通行密钥，链接作废，账号启用，三件事一起成。同时来两个，只有一个拿得到。"""

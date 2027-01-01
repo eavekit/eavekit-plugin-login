@@ -194,6 +194,16 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
         return {"ok": True}
 
     # ---------- 登录方式和设备 ----------
+    def my_turn(db: Session, request: Request, here: Here) -> User:
+        """添加登录方式之前：排到自己，再看一遍这次登录还在不在。等的时候可能已经退出或重设了。"""
+        db.commit()  # 结束前面的读，下面轮到自己以后读到的才是最新的
+        users.turn(db)
+        who = login.enter(db, here.user)
+        now = login.identify(db, request.cookies.get(COOKIE))[0]
+        if not who or not now or now.id != here.id:
+            raise HTTPException(401, "请先登录")
+        return who
+
     @api.get("/admin/account")
     def account(me: Me, here: Now, db: Db):
         """登录方式和登录的设备"""
@@ -215,10 +225,11 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
         return login.start_code(here.user)
 
     @api.post("/admin/account/code")
-    def save_code(body: Code, me: Fresh, here: Now, db: Db):
+    def save_code(body: Code, request: Request, me: Fresh, here: Now, db: Db):
         """输入手机上的码，确认启用动态码"""
+        who = my_turn(db, request, here)
         try:
-            retry = login.save_code(db, here.shelf, body.step, body.code)
+            retry = login.save_code(db, Shelf(who.id, who.old), body.step, body.code)
         except Refused as e:
             raise HTTPException(422, str(e)) from e
         if retry:
@@ -247,12 +258,7 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
         name = body.name or device_name(request.headers.get("user-agent", ""))
         try:
             got = login.prove_passkey(db.get(User, here.user), here.id, body.id, body.credential)
-            db.commit()  # 结束前面的读，下面轮到自己以后读到的才是最新的
-            users.turn(db)
-            who = login.enter(db, here.user)
-            if not who:
-                raise HTTPException(401, "请先登录")
-            login.save_passkey(db, who, got, name)
+            login.save_passkey(db, my_turn(db, request, here), got, name)
         except Refused as e:
             raise HTTPException(422, str(e)) from e
         host.audit(db, me, "passkey.add", name)

@@ -118,6 +118,20 @@ def test_roles_decide(town):
     assert "user.disable" in log and "李四" not in log
 
 
+def test_links_follow_the_senders_rights(town):
+    """用链接时再核对：对方有了更高的角色，或者发的人没了权限，链接就失效。"""
+    helper, one, _ = town.member("李四")
+    able, high = town.role("管人", "login:read", "login:manage", "login:reset"), town.role("更高", "safety:read")
+    town.give(helper, able)
+    invited, link = town.invite("王五", one)
+    assert town.give(invited, high).status_code == 200 and town.accept(link)[2].status_code == 401
+    assert town.give(invited).status_code == 200 and town.accept(link)[2].status_code == 200
+    link = one.post(f"/admin/users/{invited}/reset").json()["link"].split("#invite=")[1]
+    assert town.give(invited, high).status_code == 200 and town.accept(link)[2].status_code == 401
+    assert town.give(invited).status_code == 200 and town.give(helper).status_code == 200
+    assert town.accept(link)[2].status_code == 401
+
+
 def test_first_user_steps_down(town):
     """在权限插件里不再是站长，当场就从老表搬走。"""
     id, one, _ = town.member("李四")
