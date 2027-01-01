@@ -142,19 +142,23 @@ const usersPart = host => {
 export const createJoinPage = (host, key, { keys, done = () => location.replace('/') } = {}) => {
   const join = createJoin(host, key, { reactive, ...keys && { keys } })
   return page('login', '接受邀请', {
-    state: { gone: '' },
+    state: { gone: '', copied: false, shown: false },
     // 链接失效时重试也没用，只留一句话
     load: async k => { try { await join.look() } catch (e) { if (!(e.status >= 400 && e.status < 500 && e.status !== 429)) throw e; k.s.gone = e.message } },
     view: k => {
       if (k.s.gone) return h('p', { class: 'wrong' }, k.s.gone)
-      const { site, name, kind, now } = join.s.invited, again = kind === 'reset'
+      const { site, name, kind, now } = join.s.invited, again = kind === 'reset', advice = join.advice()
+      const copy = async () => { try { await navigator.clipboard.writeText(join.link()); k.s.copied = true } catch { k.s.shown = true; throw new Error('无法自动复制，请手动选择链接复制') } }
       return [
         h('p', again ? `为“${name}”重新登记登录方式，登录“${site}”。` : `你将以“${name}”的身份加入“${site}”。`),
         now && h('p', { class: 'bad' }, `当前以“${now}”登录，继续将切换用户。`),
-        join.canUse() ? [
+        advice && h('div', { class: 'note' }, [h('p', advice), k.s.shown && h('p', h('code', join.link())), k.act(k.s.copied ? '已复制' : '复制链接', copy)]),
+        join.canUse() && [
           h('p', `点击“${again ? '继续' : '接受邀请'}”后，按设备提示验证指纹、面容或锁屏密码。指纹和面容数据只保存在设备上，不会上传。`),
-          k.main(again ? '继续' : '接受邀请', async () => { await join.accept(); done() })]
-          : k.none('此设备不支持通行密钥，请在其他设备上打开链接')
+          k.main(again ? '继续' : '接受邀请', async () => {
+            try { await join.accept() } catch (e) { if (e.status !== 401) throw e; k.s.gone = e.message; return } // 打开以后链接才失效
+            done()
+          })]
       ]
     }
   })

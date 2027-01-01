@@ -47,14 +47,32 @@ export const linkIn = (hash = location.hash) => /^#(login|invite)=([\w-]+)$/.exe
 /** 凭邀请链接加入。登录页见到 #invite= 就用它，先 look 给人看清楚是谁，点了再 accept */
 export const createJoin = ({ api }, key, { reactive = x => x, keys = browser } = {}) => {
   const s = reactive({ invited: null })
+  let asked = null // 先要好的题。点了再要，网络慢时较早的 iPhone 会嫌离点击太久，不弹出验证
+  const ask = () => {
+    const now = asked = { until: Date.now() + 240_000, job: api.post('/admin/invite/start', { key }) }
+    now.job.catch(() => { if (asked === now) asked = null })
+    return now.job
+  }
   return {
     s, canUse: () => keys.canUse(),
+    /** 同一个链接，给人复制到别的浏览器打开。地址栏里的已经去掉了 */
+    link: (origin = location.origin) => `${origin}/#invite=${key}`,
+    /** 该换个浏览器时的提示，不用换就是空的。微信里不一定能验证，提示了也照样可以试 */
+    advice(agent = navigator.userAgent) {
+      const how = '请复制链接，在手机自带的浏览器或其他设备上打开'
+      return !keys.canUse() ? `当前浏览器不支持通行密钥。${how}` : /MicroMessenger/i.test(agent) ? `正在微信中打开。如无法验证，${how}` : ''
+    },
     /** { site, name, kind, until, now }，now 是这个浏览器现在登录着的人，没有就是空文字 */
-    async look() { s.invited = await api.post('/admin/invite', { key }) },
+    async look() { s.invited = await api.post('/admin/invite', { key }); if (keys.canUse()) ask() },
     /** 登记通行密钥，成功就登录了 */
     async accept() {
-      const { id, options } = await api.post('/admin/invite/start', { key })
-      await api.post('/admin/invite/finish', { key, id, credential: await keys.create(options) })
+      const { id, options } = await (asked && Date.now() < asked.until ? asked.job : ask())
+      const credential = await keys.create(options) // 取消了的话这道题还没用掉，再点可以接着用
+      asked = null
+      try { await api.post('/admin/invite/finish', { key, id, credential }) } catch (e) {
+        if (e.status !== 401 && e.status !== 429) ask().catch(() => {}) // 链接已失效或次数过多，再要只会多记一次失败
+        throw e
+      }
     }
   }
 }

@@ -69,6 +69,60 @@ test('邀请先看清楚是谁，点了才登记', async () => {
   assert.deepEqual(asked.at(-1), ['POST /admin/invite/finish', { key: 'k', id: 7, credential: '做了题' }])
 })
 
+test('邀请页打开时就先要好题，点了马上弹出验证', async () => {
+  const start = '/admin/invite/start', { api, asked } = fake({ [start]: [{ id: 1, options: 'A' }, { id: 2, options: 'B' }, { id: 3, options: 'C' }] })
+  let cancel = true
+  const join = createJoin({ api }, 'k', { keys: { canUse: () => true, create: async o => { if (cancel) throw new Error('取消'); return `做了${o}` } } })
+  const times = () => asked.filter(x => x[0] === `POST ${start}`).length
+  await join.look()
+  assert.equal(times(), 1)
+  await assert.rejects(join.accept(), /取消/)
+  cancel = false
+  await join.accept()
+  assert.equal(times(), 1) // 取消过，题还没用掉
+  assert.deepEqual(asked.at(-1), ['POST /admin/invite/finish', { key: 'k', id: 1, credential: '做了A' }])
+  await join.look()
+  const now = Date.now
+  Date.now = () => now() + 250_000 // 放太久就换一道
+  try { await join.accept() } finally { Date.now = now }
+  assert.equal(asked.at(-1)[1].id, 3)
+})
+
+test('先要题没要到，点的时候再要；交上去没成，也换一道', async () => {
+  let n = 0, refuse = true
+  const sent = []
+  const api = { post: async (path, body) => {
+    if (path.endsWith('/start')) { if (!n++) throw new Error('断网'); return { id: n, options: n } }
+    if (path.endsWith('/finish')) { sent.push(body.id); if (refuse) { refuse = false; throw new Error('没成') } }
+    return {}
+  } }
+  const join = createJoin({ api }, 'k', { keys: { canUse: () => true, create: async o => o } })
+  await join.look() // 看得到是谁，不因为题没要到就打不开
+  await new Promise(ok => setTimeout(ok))
+  await assert.rejects(join.accept(), /没成/)
+  await join.accept()
+  assert.deepEqual(sent, [2, 3])
+})
+
+test('交上去才知道链接已失效或次数过多，不再要题', async () => {
+  for (const status of [401, 429]) {
+    const asked = []
+    const api = { post: async path => { asked.push(path); if (path.endsWith('/finish')) throw Object.assign(new Error('没成'), { status }); return { id: 1, options: 1 } } }
+    const join = createJoin({ api }, 'k', { keys: { canUse: () => true, create: async o => o } })
+    await join.look()
+    await assert.rejects(join.accept(), { status })
+    assert.deepEqual(asked, ['/admin/invite', '/admin/invite/start', '/admin/invite/finish'])
+  }
+})
+
+test('不支持的浏览器和微信里，提示换个浏览器', () => {
+  const at = can => createJoin({ api: {} }, 'k', { keys: { canUse: () => can } })
+  assert.match(at(false).advice('Safari'), /^当前浏览器不支持通行密钥。请复制链接，在手机自带的浏览器/)
+  assert.match(at(true).advice('iPhone MicroMessenger/8.0'), /^正在微信中打开。如无法验证/)
+  assert.equal(at(true).advice('iPhone Safari'), '')
+  assert.equal(at(true).link('https://a.example.com'), 'https://a.example.com/#invite=k')
+})
+
 test('用户：接着加载不重来，搜索不放在网址里，改了就重新取', async () => {
   const { api, asked } = fake({ '/admin/users': [{ items: [1], more: true }, { items: [2], more: false }, { id: 3, link: 'L' }], '/admin/users/find': [{ items: [9], more: false }, { items: [], more: false }] })
   const users = createUsers({ api })
