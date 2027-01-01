@@ -302,11 +302,11 @@ class People:
         还在用老表的那个账号不再是可用的站长时，把他的登录数据搬走：0.2.x 不认停用和降级，换回去他就又是站长了。"""
         db.flush()
         owners = self.owners(db)
-        if self.access and owners:
-            db.execute(update(User).where(User.owner).values(owner=False))
         for who in db.scalars(select(User).where(User.old)).all():
             if who.id not in owners and (owners or who.state != ON):  # 权限插件刚装上、还没指定站长的先不动
                 self.doors.move(db, who)
+        if self.access and owners:  # 要等上面搬完：先钥匙再用户，次序和登录时一样
+            db.execute(update(User).where(User.owner).values(owner=False))
         if not db.scalar(select(User.id).where(User.old)):  # 换回旧版时又写进老表的，谁的也不是
             for table in (LoginSession, LoginTicket, Passkey, Shelf(1, True).codes):
                 db.execute(delete(table))

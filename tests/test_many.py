@@ -2,6 +2,7 @@
 import argparse
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from conftest import Site
@@ -555,6 +556,55 @@ def test_first_user_changed_while_signing_in(crowd, monkeypatch, way, how):
     assert not rows(town, LoginSession.id) and not rows(town, Passkey.id)
     if how == "disable":
         assert browser.get("/admin/account").status_code == 401
+
+
+@pytest.mark.parametrize("way", ["passkey", "link"])
+def test_first_user_signing_in_while_access_names_another_owner(crowd, monkeypatch, way):
+    """权限插件第一次指定站长，指定的是别人，最早的账号正好在登录：两边都做得完，不互相等。"""
+    town, enter, move = crowd, Doors.enter, Doors.move
+    if town.site.eng.dialect.name == "sqlite":
+        pytest.skip("SQLite 一次只有一个能写，没有互相等")
+    boss, _, _ = town.member("李四")
+    key, start = town.key(), town.owner.post("/admin/account/passkeys/start").json()
+    assert town.owner.post("/admin/account/passkeys", json={"id": start["id"], "credential": key.create(start["options"])}).status_code == 201
+    browser, link = town.browser(), town.link()
+
+    class Access:
+        def roles(self, db):
+            return [SimpleNamespace(id=1, owner=True)]
+
+        def in_role(self, db, role):
+            return [boss]
+
+        def grants(self, db, id):
+            return SimpleNamespace(owner=id == boss)
+
+        def can(self, grants, perm):
+            return grants.owner
+
+    def enter_slowly(*args):
+        time.sleep(0.3)
+        return enter(*args)
+
+    def move_slowly(*args):
+        time.sleep(0.4)
+        return move(*args)
+
+    monkeypatch.setattr(People, "access", Access())
+    monkeypatch.setattr(Doors, "enter", enter_slowly)
+    monkeypatch.setattr(Doors, "move", move_slowly)
+
+    def named():
+        with town.site.session() as db:
+            town.kit.plugins[1].changed(db, [boss])
+            db.commit()
+        return SimpleNamespace(status_code=200)
+
+    sign_in = (lambda: town.by_key(key, browser)[1]) if way == "passkey" else (lambda: browser.post("/admin/login", json={"key": link}))
+    got = together(status(sign_in), status(named))
+    assert got[1] == 200 and got[0] in (200, 401), got
+    assert not rows(town, LoginSession.id) and not rows(town, Passkey.id)
+    assert not [r for r in rows(town, User.owner, User.old) if r[0] or r[1]]
 
 
 def test_site_that_lets_everyone_do_everything(tmp_path):
