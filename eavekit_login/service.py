@@ -11,6 +11,7 @@ from threading import Lock
 from urllib.parse import urlsplit
 
 import segno
+from eavekit import i18n
 from sqlalchemy import and_, delete, func, not_, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -20,7 +21,9 @@ from sunlatch.passkey import Passkeys, Refused, Site, Stored
 from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
 
 from .asked import Asked
+from .device import shown
 from .store import FIRST, GONE, ON, Link, LoginSession, LoginTicket, Passkey, Shelf, User, UserPasskey, UserSession, digest, now_ms
+from .text import T
 
 log = logging.getLogger("eavekit.login")
 COOKIE = "__Host-login"
@@ -28,6 +31,19 @@ MINUTES_5 = 5 * 60 * 1000
 SEEN_EVERY = 10 * 60 * 1000
 CODE_TRIES = 5
 WAYS = ("passkey", "link", "code")
+SITE, OWNER = "后台", "站长"  # i18n: 两个设置的默认值，没改过才换语言
+SAID = {  # i18n: 窗闩说的原因，只有中文
+    "验证已过期，请重试": T("key.late"),  # i18n: 窗闩的原文
+    "这个通行密钥没有通过检查": T("key.failed"),  # i18n: 窗闩的原文
+    "这个通行密钥没有登记过": T("key.unknown"),  # i18n: 窗闩的原文
+    "通行密钥没有通过检查": T("key.wrong"),  # i18n: 窗闩的原文
+}
+
+
+def reason(e: Refused) -> str:
+    """没通过的原因，用现在的语言。"""
+    why = e.args[0] if e.args else ""
+    return i18n.local(SAID.get(why, why))
 
 
 @dataclass(frozen=True)
@@ -80,11 +96,11 @@ class Doors:
     def check(self) -> None:
         """启动时查一遍设置，写错了就不启动，不然谁也进不来，或者比想的松。"""
         if not self.site.rp_id or urlsplit(self.origin).path:
-            raise ValueError("login_origin 要写后台的完整地址，比如 https://admin.example.com，后面不带斜杠")
+            raise ValueError("login_origin 要写后台的完整地址，比如 https://admin.example.com，后面不带斜杠")  # i18n: 启动时的报错
         if self._miswritten:
-            raise ValueError("login_ways 只能写 passkey、link、code，而且要有 link")
+            raise ValueError("login_ways 只能写 passkey、link、code，而且要有 link")  # i18n: 启动时的报错
         if not self.verify_ways:
-            raise ValueError("login_verify 至少写一种，而且要在 login_ways 里")
+            raise ValueError("login_verify 至少写一种，而且要在 login_ways 里")  # i18n: 启动时的报错
 
     def _list(self, key: str) -> tuple[str, ...]:
         return tuple(x for x in self.host.setting(key).replace("，", ",").replace(" ", "").split(",") if x)
@@ -123,14 +139,21 @@ class Doors:
     @property
     def site(self) -> Site:
         # 域名定了就不能改，改了登记过的通行密钥全都用不了
-        return Site(urlsplit(self.origin).hostname or "", self.origin, self.host.setting("login_site"), b"", "")
+        name = self.host.setting("login_site")
+        return Site(urlsplit(self.origin).hostname or "", self.origin, i18n.local(T("site") if name == SITE else name), b"", "")
 
     def site_for(self, who: User) -> Site:
         """登记时用。handle 也不能改；每个人的不一样，一样的话同一台设备上后登记的会顶掉先登记的。"""
-        return replace(self.site, user_id=base64url_to_bytes(who.handle), user_name=self.name_of(who))
+        return replace(self.site, user_id=base64url_to_bytes(who.handle), user_name=i18n.local(self.name_of(who)))
 
     def name_of(self, who: User) -> str:
-        return f"已删除的用户 {who.id}" if who.state == GONE else who.name or self.host.setting("login_owner")
+        return T("gone.name", id=who.id) if who.state == GONE else who.name or self.unnamed
+
+    @property
+    def unnamed(self) -> str:
+        """没有名称的那个账号怎么叫。"""
+        name = self.host.setting("login_owner")
+        return T("owner") if name == OWNER else name
 
     # ---------- 一次性链接 ----------
     def new_ticket(self, db: Session, who: User) -> str:
@@ -170,7 +193,7 @@ class Doors:
 
     def open_session(self, db: Session, who: User, device: str, way: str) -> str:
         key, shelf = new_key(), Shelf(who.id, who.old)
-        db.add(shelf.sessions(hash=digest(key), device=device, way=way, until=now_ms() + self.days * 86_400_000, **shelf.own))
+        db.add(shelf.sessions(hash=digest(key), device=str(device), way=way, until=now_ms() + self.days * 86_400_000, **shelf.own))
         return key
 
     def leave(self, db: Session, key: str | None) -> None:
@@ -257,7 +280,8 @@ class Doors:
         return {
             "id": who.id, "name": self.name_of(who), "reset": {"at": who.reset_at, "by": self.named(db, who.reset_by)} if who.reset_at else None,
             "recent": here.recent, "code": self.has_code(db, shelf), "ways": self.ways, "verify_ways": self.verify_ways,
-            "passkeys": [{"id": k.id, "name": k.name, "created": k.created, "used": k.used} for k in db.scalars(select(keys).where(shelf.mine(keys)).order_by(keys.created))],
+            "passkeys": [{"id": k.id, "name": shown(k.name), "created": k.created, "used": k.used}
+                         for k in db.scalars(select(keys).where(shelf.mine(keys)).order_by(keys.created))],
             "sessions": [{**s, "here": s["id"] == here.id} for s in self.devices(db, shelf)]}
 
     def named(self, db: Session, id: int | None) -> str:
@@ -267,7 +291,7 @@ class Doors:
     def devices(self, db: Session, shelf: Shelf) -> list[dict]:
         table = shelf.sessions
         rows = db.scalars(select(table).where(shelf.mine(table), self._alive(table)).order_by(table.seen.desc()))
-        return [{"id": s.id, "device": s.device, "created": s.created, "seen": s.seen, "way": s.way} for s in rows]
+        return [{"id": s.id, "device": shown(s.device), "created": s.created, "seen": s.seen, "way": s.way} for s in rows]
 
     # ---------- 动态验证码 ----------
     def has_code(self, db: Session, shelf: Shelf) -> bool:
@@ -293,7 +317,7 @@ class Doors:
         """确认手机上的码对得上才启用。输错了返回新的编号，可以接着试。"""
         who, secret = self.secrets.take(key) or (0, "")
         if not secret or who != shelf.id:
-            raise Refused("操作超时，请重新开始")
+            raise Refused(T("late"))
         step = totp.match(secret, code)
         if not step:
             return self.secrets.put((who, secret))
@@ -322,14 +346,14 @@ class Doors:
         """要先占住 login_state，别人同时在登记的就排队。"""
         shelf = Shelf(who.id, who.old)
         if self.count_passkeys(db, shelf) >= 20:
-            raise Refused("通行密钥数量已达上限，请先删除部分密钥")
+            raise Refused(T("many.keys"))
         if self._key(db, got.id)[0]:  # 编号由设备给，能伪造。有了的绝不能盖掉，那可能是别人的
-            raise Refused("此设备已添加过通行密钥")
-        db.add(shelf.keys(id=got.id, public_key=bytes_to_base64url(got.public_key), count=got.count, name=name, created=now_ms(), used=now_ms(), **shelf.own))
+            raise Refused(T("there.key"))
+        db.add(shelf.keys(id=got.id, public_key=bytes_to_base64url(got.public_key), count=got.count, name=str(name), created=now_ms(), used=now_ms(), **shelf.own))
         try:
             db.flush()
         except IntegrityError as e:
-            raise Refused("此设备已添加过通行密钥") from e
+            raise Refused(T("there.key")) from e
 
     def _key(self, db: Session, kid: str, lock: bool = False):
         """按编号找通行密钥，和它是谁的。"""
@@ -357,7 +381,7 @@ class Doors:
         _, count = self.passkeys.finish_check(self.site, purpose, key, credential, find, sid)
         row = found["row"]
         row.count, row.used = count, now_ms()
-        return found["who"], row.name
+        return found["who"], shown(row.name)
 
     @staticmethod
     def _same_handle(who: User, credential: dict) -> bool:

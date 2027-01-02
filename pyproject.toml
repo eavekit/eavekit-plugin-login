@@ -1,12 +1,12 @@
 [project]
 name = "eavekit-login"
-version = "0.3.0+eave"  # 发版改这里、插件类里的 version、web/package.json、CHANGELOG.md 和 README.md 的升级记录，测试会核对
+version = "0.3.1+eave"  # 发版改这里、插件类里的 version、web/package.json、CHANGELOG.md 和 README.md 的升级记录，测试会核对
 description = "无密码登录后台，支持通行密钥、动态验证码和多个用户"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-dependencies = ["eavekit>=0.1.25,<0.2", "sunlatch>=1.1,<2", "cryptography>=43", "segno>=1.6", "webauthn>=3.1,<4"]
+dependencies = ["eavekit>=0.1.32,<0.2", "sunlatch>=1.1,<2", "cryptography>=43", "segno>=1.6", "webauthn>=3.1,<4"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "httpx>=0.27", "psycopg[binary]>=3.2", "pymysql[rsa]>=1.1", "cbor2>=5.6"]
@@ -19,10 +19,10 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["eavekit_login"]
+packages = ["eavekit_login", "eavekit_login.locales"]
 
 [tool.setuptools.package-data]
-eavekit_login = ["icon.svg", "shots/*"]
+eavekit_login = ["locales/*.json", "icon.svg", "shots/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

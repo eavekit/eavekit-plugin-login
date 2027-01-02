@@ -14,14 +14,15 @@ from webauthn.helpers import bytes_to_base64url
 
 from .service import Doors, new_key
 from .store import GONE, OFF, ON, WAITING, Link, LoginSession, LoginTicket, Passkey, Shelf, State, User, digest, now_ms
+from .text import T, every
 
 log = logging.getLogger("eavekit.login")
 READ, MANAGE, RESET = "login:read", "login:manage", "login:reset"
 HOUR = 3_600_000
-LAST = "至少保留一名可用的站长。请先将其他用户设为站长"
-HIGHER = "该用户拥有你没有的权限，无法更改"
+LAST = T("last")
+HIGHER = T("higher")
 NOBODY = "login:nobody"  # 从来没有声明过的权限，用来试站点是不是对谁都说“有”
-NOT_READY = "站点尚未支持多个用户，无法添加。请先按说明更改站点的用户查询和权限判断"
+NOT_READY = T("not.ready")
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,7 @@ class People:
     def page(self, db: Session, find: str, skip: int, limit: int) -> list[User]:
         some = select(User).where(User.state != GONE).order_by(User.id).offset(skip).limit(limit)
         if find:
-            unnamed = [User.name.is_(None)] if find.casefold() in self.host.setting("login_owner").casefold() else []
+            unnamed = [User.name.is_(None)] if any(find.casefold() in x.casefold() for x in every(self.doors.unnamed)) else []
             some = some.where(or_(User.name.icontains(find, autoescape=True), *unnamed))
         return list(db.scalars(some))
 
@@ -172,27 +173,27 @@ class People:
         self.turn(db)
         now = self.host.person(db, me)
         if not now or now.id != me or not self.host.can(now, perm):
-            raise Refuse("没有权限，你的权限可能已被更改", 403)
+            raise Refuse(T("no.may"), 403)
 
     def _whom(self, db: Session, me: int, id: int, *states: str) -> User:
         who = db.get(User, id)
         if not who or who.state == GONE:
-            raise Refuse("用户不存在", 404)
+            raise Refuse(T("no.user"), 404)
         if id == me:
-            raise Refuse("不能对自己进行此操作", 409)
+            raise Refuse(T("self"), 409)
         if not self.manages(db, me, id):
             raise Refuse(HIGHER, 403)
         if who.state not in states:
-            raise Refuse("用户状态已更改，请重新加载", 409)
+            raise Refuse(T("moved"), 409)
         return who
 
     def _name(self, db: Session, name: str, but: int = 0) -> str:
         """不能重名，免得有人冒充。"""
         name = " ".join(name.split())
         if not name or len(name) > 40 or not name.isprintable():
-            raise Refuse("名称为 1 到 40 个字，不能包含控制字符", 422)
-        if any(self.doors.name_of(u).casefold() == name.casefold() for u in db.scalars(select(User).where(User.state != GONE, User.id != but))):
-            raise Refuse("已有同名的用户", 409)
+            raise Refuse(T("bad.name"), 422)
+        if any(name.casefold() in {x.casefold() for x in every(self.doors.name_of(u))} for u in db.scalars(select(User).where(User.state != GONE, User.id != but))):
+            raise Refuse(T("same"), 409)
         return name
 
     def _link(self, db: Session, who: User, kind: str, hours: int, by: int) -> str:
@@ -204,7 +205,7 @@ class People:
 
     def _need_passkey(self) -> None:
         if "passkey" not in self.doors.ways:
-            raise Refuse("未启用通行密钥，其他用户无法登录。请先在设置中启用", 409)
+            raise Refuse(T("need.key"), 409)
 
     def add(self, db: Session, me: int, name: str) -> tuple[int, str]:
         self._need_passkey()
@@ -229,7 +230,7 @@ class People:
         if id == me:  # 自己的只有站长能改，成员能改就能冒充别人
             who = db.get(User, id)
             if me not in self.owners(db):
-                raise Refuse("名称由管理员更改", 403)
+                raise Refuse(T("name.admin"), 403)
         else:
             who = self._whom(db, me, id, WAITING, ON, OFF)
         who.name, who.changed = self._name(db, name, id), now_ms()
@@ -273,7 +274,7 @@ class People:
         self._start(db, me, RESET)
         who = self._whom(db, me, id, ON)
         if id in self.owners(db):
-            raise Refuse("站长的登录方式只能在服务器上重设", 403)
+            raise Refuse(T("owner.server"), 403)
         self.doors.clear(db, who)
         who.reset_at, who.reset_by, who.changed = now_ms(), me, now_ms()
         return self._link(db, who, "reset", 1, me)
@@ -281,7 +282,7 @@ class People:
     def set_owner(self, db: Session, me: int, id: int, owner: bool) -> None:
         """没装权限插件时才有。"""
         if self.access:
-            raise Refuse("已安装权限插件，请在“权限”中设置站长", 404)
+            raise Refuse(T("use.access"), 404)
         self._start(db, me, MANAGE)
         who = self._whom(db, me, id, ON)
         if not owner:
@@ -348,21 +349,21 @@ class People:
         if id is None:
             some = db.scalars(select(User).where(User.state != GONE).limit(2)).all()
             if len(some) != 1:
-                raise Refuse("有多个用户，请写明用户编号", 409)
+                raise Refuse(T("which"), 409)
             return some[0]
         who = db.get(User, id)
         if not who or who.state == GONE:
-            raise Refuse(f"没有用户 {id}", 404)
+            raise Refuse(T("no.id", id=id), 404)
         return who
 
     def make_owner(self, db: Session, id: int) -> bool:
         """已经是站长的返回假。"""
         if self.access:
-            raise Refuse("已安装权限插件，请使用命令 access owner", 409)
+            raise Refuse(T("use.command"), 409)
         self.turn(db)
         who = self.pick(db, id)
         if who.state != ON:
-            raise Refuse(f"用户 {id} 未启用", 409)
+            raise Refuse(T("off.id", id=id), 409)
         if who.owner:
             return False
         who.owner, who.changed = True, now_ms()
