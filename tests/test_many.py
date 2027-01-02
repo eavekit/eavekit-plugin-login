@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import Site
-from eavekit import Plugin, Refuse
+from eavekit import Plugin, Refuse, i18n
 from many import Many, Town
 from sqlalchemy import event, func, select, text, update
 from sunlatch import totp
@@ -668,6 +668,17 @@ def test_commands(town, capsys):
     assert run(town, "restored") == 0 and town.owner.get("/admin/account").status_code == 401
     town.owner.post("/admin/login", json={"key": town.link()})
     assert town.invite("王五")[0] == 1003
+
+
+def test_commands_in_the_log(town, monkeypatch):
+    """服务器命令记的用户，中文和以前一样，英文跟着存。"""
+    said = []
+    monkeypatch.setattr(type(town.site), "audit", lambda self, db, user, action, target="", detail="", request=None: said.append((action, str(target), i18n.local(target, "en"))))
+    id, _, _ = town.member("李四")
+    said.clear()
+    for name in ("link", "reset", "owner"):
+        assert run(town, name, user=id) == 0
+    assert said == [(x, f"用户 {id}", f"User {id}") for x in ("login.link", "user.reset", "user.owner")]
 
 
 def test_first_user_leaves_the_old_tables(town):

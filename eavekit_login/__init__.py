@@ -16,7 +16,7 @@ class Login(Plugin):
     title = "登录"
     tags = ("登录", "安全")
     protocol = "0.1"
-    version = "0.3.1"
+    version = "0.3.2"
     project = "eavekit/eavekit-plugin-login"
     essential = True
     depends = ("eavekit/eavekit-plugin-safety >=0.1,<0.2",)
@@ -124,18 +124,18 @@ class Login(Plugin):
         return 0
 
     def link(self, args) -> int:
-        return self._run(lambda db: self.guard.new_link(db, args.user), "login.link", f"用户 {args.user}" if args.user else "")  # i18n: 服务器命令
+        return self._run(lambda db: self.guard.new_link(db, args.user), "login.link", T("log.user", id=args.user) if args.user else "")
 
     def reset(self, args) -> int:
         def do(db):
             self.guard.reset(db, args.user)
             return f"已清除用户 {args.user} 的登录方式。请运行 login link {args.user} 生成登录链接"  # i18n: 服务器命令
 
-        return self._run(do, "user.reset", f"用户 {args.user}")  # i18n: 服务器命令
+        return self._run(do, "user.reset", T("log.user", id=args.user))
 
     def owner(self, args) -> int:
         said = lambda db: f"用户 {args.user} 已设为站长" if self.users.make_owner(db, args.user) else f"用户 {args.user} 已经是站长"  # i18n: 服务器命令
-        return self._run(said, "user.owner", f"用户 {args.user}")  # i18n: 服务器命令
+        return self._run(said, "user.owner", T("log.user", id=args.user))
 
     def list_users(self, args) -> int:
         def do(db):
