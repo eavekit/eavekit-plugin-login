@@ -2,13 +2,14 @@
 from collections.abc import Iterable
 from typing import Annotated, Any
 
-from eavekit import Person, Refuse
+from eavekit import Person, Refuse, i18n
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from .people import Member, People
 from .service import COOKIE, Doors, Here
 from .store import ON, Shelf, User
+from .text import T
 
 
 class Guard:
@@ -20,7 +21,7 @@ class Guard:
     def ours(self, request: Request) -> None:
         """改东西的请求只收后台自己的页面发来的。"""
         if request.headers.get("origin") != self.doors.origin:
-            raise HTTPException(403, "请求来源错误")
+            raise HTTPException(403, i18n.local(T("bad.origin")))
 
     def user(self, *perms: str) -> Any:
         """现在登录的人。查完就把数据库连接还掉，接口自己再开的不会和它抢。"""
@@ -30,13 +31,13 @@ class Guard:
             with self.host.session() as db:
                 here, found, stale = self.doors.identify(db, request.cookies.get(COOKIE))
                 if not here or not self.users.welcome(db, found):
-                    raise HTTPException(401, "请先登录")
+                    raise HTTPException(401, i18n.local(T("first")))
                 me = self.users.member(db, found)
                 if stale:
                     self.doors.touch(db, here)
                     db.commit()
             if not all(self.host.can(me, p) for p in perms):
-                raise HTTPException(403, "没有权限")
+                raise HTTPException(403, i18n.local(T("no.perm")))
             request.state.login = here
             return me
 
@@ -55,11 +56,11 @@ class Guard:
     def step_up(self, request: Request) -> None:
         """站点的 Host.step_up 转到这里。没有刚验证过就 428。"""
         if not self.here(request).recent:
-            raise HTTPException(428, "需要验证身份")
+            raise HTTPException(428, i18n.local(T("verify")))
 
     def here(self, request: Request) -> Here:
         if not (found := self.session(request)):
-            raise HTTPException(401, "请先登录")
+            raise HTTPException(401, i18n.local(T("first")))
         return found
 
     def session(self, request: Request) -> Here | None:
@@ -98,7 +99,7 @@ class Guard:
         """一次性登录链接。拿到的人就能进来，只能在服务器的命令里用，不要做成接口。有多个用户时要写编号。不提交。"""
         who = self.users.pick(db, user)
         if who.state != ON:
-            raise Refuse(f"用户 {who.id} 未启用", 409)
+            raise Refuse(T("off.id", id=who.id), 409)
         return f"{self.doors.origin}/#login={self.doors.new_ticket(db, who)}"
 
     def reset(self, db: Session, user: int | None = None) -> None:

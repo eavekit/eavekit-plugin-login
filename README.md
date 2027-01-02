@@ -2,9 +2,9 @@
 
 # 登录
 
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-0.3.0-blue)](https://github.com/eavekit/eavekit-plugin-login/releases/latest)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-0.3.1-blue)](https://github.com/eavekit/eavekit-plugin-login/releases/latest)
 [![测试](https://github.com/eavekit/eavekit-plugin-login/actions/workflows/check.yml/badge.svg?event=pull_request)](https://github.com/eavekit/eavekit-plugin-login/actions/workflows/check.yml)
-[![框架](https://img.shields.io/badge/%E6%A1%86%E6%9E%B6-%E2%89%A5%200.1.25-blue)](https://github.com/eavekit/eavekit/releases)
+[![框架](https://img.shields.io/badge/%E6%A1%86%E6%9E%B6-%E2%89%A5%200.1.32-blue)](https://github.com/eavekit/eavekit/releases)
 [![Python](https://img.shields.io/badge/Python-%E2%89%A5%203.12-blue)](https://www.python.org/downloads/)
 
 无密码登录后台，支持通行密钥、动态验证码和多个用户。
@@ -18,6 +18,7 @@
 - 新设备登录时通知本人。尝试次数过多时暂停 15 分钟。
 - **多个用户**：管理员添加用户并发送邀请链接，对方接受邀请时登记自己的通行密钥。每个人只能查看和更改自己的登录方式和设备。
 - **用户管理**：重命名、停用、启用、删除，让其退出全部设备，设备丢失时重设登录方式。
+- 界面支持简体中文和英文。
 
 用户分为站长和成员。站长拥有全部权限，成员没有任何权限，只能管理自己的登录方式。需要按角色分配权限时，安装权限插件。只有一个用户的站点升级后与原来相同，不显示用户管理。
 
@@ -25,7 +26,7 @@
 
 ## 安装和开关
 
-需要协议 0.1，支持 SQLite、PostgreSQL、MySQL 和 MariaDB，创建插件时无需参数。
+需要协议 0.1、框架 0.1.32，支持 SQLite、PostgreSQL、MySQL 和 MariaDB，创建插件时无需参数。
 
 ```bash
 pip install vendor/*.whl
@@ -262,7 +263,7 @@ if (kind === 'invite') show(createJoinPage(host, key)) // show 换成站点显�
 
 ## 升级记录
 
-### 0.3.0
+### 0.3.1
 
 各版本的更新内容、升级方法和能否回退，见 [CHANGELOG.md](CHANGELOG.md)。
 

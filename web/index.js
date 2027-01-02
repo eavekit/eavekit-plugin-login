@@ -1,11 +1,19 @@
 // 登录的前端：登录、重新验证、登录方式和设备、用户和邀请。只有逻辑，页面由站点写
 import { definePlugin } from 'eavekit-web'
 import * as browser from './passkey.js'
+import { words } from './text.js'
+
+/** 浏览器没通过时的原因，换成站点现在的语言 */
+const spoken = (keys, t) => {
+  const ask = what => async o => { try { return await keys[what](o) } catch (e) { if (e.code && e.status === 0) e.message = t(`key.${e.code}`); throw e } }
+  return { canUse: () => keys.canUse(), get: ask('get'), create: ask('create') }
+}
 
 export const loginPlugin = ({ blocks = [] } = {}) => definePlugin({ name: 'login', protocol: '0.1', blocks })
 
 /** 用 Vue 的站点把 reactive 传进来，s 变了页面就跟着变。keys 换成假的，就能在没有通行密钥的地方演示 */
-export const createLogin = ({ api }, { reactive = x => x, keys = browser } = {}) => {
+export const createLogin = (host, { reactive = x => x, keys: given = browser } = {}) => {
+  const { api } = host, keys = spoken(given, words(host))
   const s = reactive({ step: '', account: null, ways: [] }) // step 有值表示链接对了，还差验证码
   const url = what => `/admin/account/${what}`
   const load = async () => { s.account = await api.get('/admin/account') }
@@ -45,7 +53,8 @@ export const createLogin = ({ api }, { reactive = x => x, keys = browser } = {})
 export const linkIn = (hash = location.hash) => /^#(login|invite)=([\w-]+)$/.exec(hash)?.slice(1) ?? []
 
 /** 凭邀请链接加入。登录页见到 #invite= 就用它，先 look 给人看清楚是谁，点了再 accept */
-export const createJoin = ({ api }, key, { reactive = x => x, keys = browser } = {}) => {
+export const createJoin = (host, key, { reactive = x => x, keys: given = browser } = {}) => {
+  const { api } = host, t = words(host), keys = spoken(given, t)
   const s = reactive({ invited: null })
   let asked = null // 先要好的题。点了再要，网络慢时较早的 iPhone 会嫌离点击太久，不弹出验证
   const ask = () => {
@@ -59,8 +68,7 @@ export const createJoin = ({ api }, key, { reactive = x => x, keys = browser } =
     link: (origin = location.origin) => `${origin}/#invite=${key}`,
     /** 该换个浏览器时的提示，不用换就是空的。微信里不一定能验证，提示了也照样可以试 */
     advice(agent = navigator.userAgent) {
-      const how = '请复制链接，在手机自带的浏览器或其他设备上打开'
-      return !keys.canUse() ? `当前浏览器不支持通行密钥。${how}` : /MicroMessenger/i.test(agent) ? `正在微信中打开。如无法验证，${how}` : ''
+      return !keys.canUse() ? t('advice.none') : /MicroMessenger/i.test(agent) ? t('advice.wechat') : ''
     },
     /** { site, name, kind, until, now }，now 是这个浏览器现在登录着的人，没有就是空文字 */
     async look() { s.invited = await api.post('/admin/invite', { key }); if (keys.canUse()) ask() },

@@ -708,3 +708,23 @@ def test_pages_of_users(town):
 
 def test_plain_site_is_the_old_one():
     assert Site.capabilities == frozenset()
+
+
+def test_in_english(town):
+    """报错、设备名称和没改过的默认名称都能换成英文，库里存的还是中文。"""
+    town.site.languages = ("zh-CN", "en")
+    town.site.stored.pop("login_owner", None)
+    town.site.languages_of = lambda db, ids: dict.fromkeys(ids, "en")
+    en, agent = {"accept-language": "en"}, {"user-agent": "Mozilla/5.0 (Linux; Android 16) MicroMessenger/8"}
+    assert town.browser().post("/admin/login", json={"key": "x"}, headers=en).json()["detail"] == "This link no longer works. Generate a new one"
+    bad = town.browser().post("/admin/login/passkey", json={"id": "x", "credential": {}}, headers=en)
+    assert bad.status_code == 401 and not any("\u4e00" <= c <= "\u9fff" for c in bad.json()["detail"])
+    mine = town.browser()
+    mine.headers.update(agent)
+    mine.post("/admin/login", json={"key": town.link()})
+    seen = {lang: mine.get("/admin/account", headers={"accept-language": lang}).json() for lang in ("zh-CN", "en")}
+    assert [(s["name"], s["sessions"][0]["device"]) for s in seen.values()] == [("站长", "Android 设备，微信"), ("Owner", "Android device, WeChat")]
+    for name in ("站长", "owner"):
+        assert mine.post("/admin/users", json={"name": name}, headers=en).json()["detail"] == "There is already a user with this name"
+    assert len(mine.post("/admin/users/find", json={"text": "own"}).json()["items"]) == 1
+    assert town.site.told[-1][1].startswith("Android device, WeChat, signed in with: link. If this wasn't you")

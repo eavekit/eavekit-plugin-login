@@ -1,14 +1,15 @@
 from typing import Annotated, Any
 
-from eavekit import public
+from eavekit import i18n, public
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.orm import Session
 
 from .device import device_name
 from .people import MANAGE, READ, RESET, People
-from .service import CODE_TRIES, COOKIE, Doors, Here, Refused, Tries
+from .service import CODE_TRIES, COOKIE, Doors, Here, Refused, Tries, reason
 from .store import Shelf, User, digest
+from .text import T
 
 
 class Strict(BaseModel):
@@ -65,7 +66,7 @@ class Owner(Strict):
 
 
 Who = Annotated[int, Path(ge=1, le=2**63 - 1)]
-GONE_LINK = "链接已失效，请联系管理员重新发送"
+GONE_LINK = T("gone.link")
 
 
 def build(kit, login: Doors, guard, users: People) -> APIRouter:
@@ -88,9 +89,9 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
         """所有登录方式都从这里进。每次都换新的 Cookie，这个浏览器原来的登录退出。"""
         who = login.enter(db, id)
         if not who:
-            raise HTTPException(403, "账号已停用，请联系管理员")
+            raise HTTPException(403, i18n.local(T("disabled")))
         if not users.welcome(db, who):
-            raise HTTPException(403, "站点尚未支持多个用户，目前只有站长可以登录")
+            raise HTTPException(403, i18n.local(T("owners.only")))
         device = device_name(request.headers.get("user-agent", ""))
         kit.emit("login.check", db, way, device)  # 想拦下来的抛 HTTPException
         login.leave(db, request.cookies.get(COOKIE))
@@ -103,16 +104,16 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
 
     def only(on: bool) -> None:
         if not on:
-            raise HTTPException(404, "未启用此登录方式")
+            raise HTTPException(404, i18n.local(T("way.off")))
 
     def slow_down(db: Session, tag: str) -> None:
         if kit.service("safety").banned(db, tag) or not tries.hit(tag):
-            raise HTTPException(429, "尝试次数过多，请 15 分钟后重试")
+            raise HTTPException(429, i18n.local(T("slow")))
 
     def turn_away(db: Session, tag: str, why: str) -> None:
-        kit.service("safety").strike(db, tag, "登录失败", limit=5)
+        kit.service("safety").strike(db, tag, T("failed"), limit=5)
         db.commit()  # 抛错会回滚，先把这一次记下来
-        raise HTTPException(401, why)
+        raise HTTPException(401, i18n.local(why))
 
     @api.get("/admin/login", dependencies=[public("登录页要知道有哪几种方式，只给名字")])
     def ways():
@@ -126,12 +127,12 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
         who = login.use_ticket(db, body.key)
         if not who:
             slow_down(db, tag)
-            turn_away(db, tag, "链接已失效，请重新生成")
+            turn_away(db, tag, T("old.link"))
         if login.has_code(db, Shelf(who.id, who.old)):
             step = login.halfway.put((CODE_TRIES, who.id))
             db.commit()
             return {"ok": False, "step": step}
-        return let_in(db, request, response, who.id, "link", "链接")
+        return let_in(db, request, response, who.id, "link", T("how.link"))
 
     @api.post("/admin/login/code", dependencies=[public("链接登录的第二步，凭上一步给的编号和验证码"), ours])
     def by_code(body: Code, request: Request, response: Response, db: Db, tag: Tag):
@@ -139,14 +140,14 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
         left, id = login.halfway.take(body.step) or (0, 0)
         who = left and login.enter(db, id)
         if not who:
-            raise HTTPException(401, "链接已过期或错误次数过多，请重新生成")
+            raise HTTPException(401, i18n.local(T("old.step")))
         if (began := codes.begin(id)) is None:
-            raise HTTPException(429, "尝试次数过多，请 15 分钟后重试")
+            raise HTTPException(429, i18n.local(T("slow")))
         if login.check_code(db, Shelf(who.id, who.old), body.code):
-            done = let_in(db, request, response, id, "code", "链接和验证码")
+            done = let_in(db, request, response, id, "code", T("how.code"))
             codes.right(id, began)
             return done
-        kit.service("safety").strike(db, tag, "登录失败", limit=5)
+        kit.service("safety").strike(db, tag, T("failed"), limit=5)
         db.commit()
         return {"ok": False, "step": login.halfway.put((left - 1, id)) if left > 1 else ""}
 
@@ -155,7 +156,7 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
         """要一道题给通行密钥签名"""
         only("passkey" in login.ways)
         if not asks.hit(tag):
-            raise HTTPException(429, "尝试次数过多，请 15 分钟后重试")
+            raise HTTPException(429, i18n.local(T("slow")))
         return login.ask_passkey("login")
 
     @api.post("/admin/login/passkey", dependencies=[public("还没登录才要用它。凭通行密钥的签名"), ours])
@@ -166,8 +167,8 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
         try:
             id, name = login.check_passkey(db, "login", body.id, body.credential)
         except Refused as e:
-            turn_away(db, tag, str(e))
-        return let_in(db, request, response, id, "passkey", f"通行密钥 {name}")
+            turn_away(db, tag, reason(e))
+        return let_in(db, request, response, id, "passkey", T("how.key", name=name))
 
     # ---------- 重新验证 ----------
     @api.post("/admin/verify/start")
@@ -181,13 +182,13 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
         way = "code" if body.code else "passkey"
         only(way in login.verify_ways)
         if (began := again.begin(here.user)) is None:
-            raise HTTPException(429, "尝试次数过多，请 15 分钟后重试")
+            raise HTTPException(429, i18n.local(T("slow")))
         try:
             ok = login.check_code(db, here.shelf, body.code) if body.code else body.credential and login.check_passkey(db, "verify", body.id, body.credential, here.id, here.user)
         except Refused as e:
-            raise HTTPException(422, str(e)) from e
+            raise HTTPException(422, reason(e)) from e
         if not ok:
-            raise HTTPException(422, "验证码错误，请等待下一个验证码后重试")
+            raise HTTPException(422, i18n.local(T("bad.code")))
         login.confirm(db, here, way)
         db.commit()
         again.right(here.user, began)
@@ -201,13 +202,13 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
         who = login.enter(db, here.user)
         now = login.identify(db, request.cookies.get(COOKIE))[0]
         if not who or not now or now.id != here.id:
-            raise HTTPException(401, "请先登录")
+            raise HTTPException(401, i18n.local(T("first")))
         return who
 
     @api.get("/admin/account")
     def account(me: Me, here: Now, db: Db):
         """登录方式和登录的设备"""
-        return login.account(db, db.get(User, here.user), here) | {
+        return i18n.local(login.account(db, db.get(User, here.user), here)) | {
             "users": users.ready() and host.can(me, READ), "keep": here.user not in users.owners(db)}  # keep：最后一个通行密钥不能删
 
     @api.post("/admin/account/seen")
@@ -231,7 +232,7 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
         try:
             retry = login.save_code(db, Shelf(who.id, who.old), body.step, body.code)
         except Refused as e:
-            raise HTTPException(422, str(e)) from e
+            raise HTTPException(422, reason(e)) from e
         if retry:
             return {"ok": False, "step": retry}
         host.audit(db, me, "code.on")
@@ -260,7 +261,7 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
             got = login.prove_passkey(db.get(User, here.user), here.id, body.id, body.credential)
             login.save_passkey(db, my_turn(db, request, here), got, name)
         except Refused as e:
-            raise HTTPException(422, str(e)) from e
+            raise HTTPException(422, reason(e)) from e
         host.audit(db, me, "passkey.add", name)
         db.commit()
         return {"ok": True}
@@ -269,7 +270,7 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
     def rename_passkey(body: Name, me: Fresh, here: Now, db: Db):
         """给通行密钥改个名字"""
         if not login.name_passkey(db, here.shelf, body.id, body.name):
-            raise HTTPException(404, "通行密钥不存在")
+            raise HTTPException(404, i18n.local(T("no.key")))
         host.audit(db, me, "passkey.rename", body.name)
         db.commit()
         return {"ok": True}
@@ -280,9 +281,9 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
         db.commit()
         users.turn(db)
         if not login.drop_passkey(db, here.shelf, body.id):
-            raise HTTPException(404, "通行密钥不存在")
+            raise HTTPException(404, i18n.local(T("no.key")))
         if here.user not in users.owners(db) and not login.count_passkeys(db, here.shelf):
-            raise HTTPException(409, "至少保留一个通行密钥，否则你将无法登录。请先添加新的通行密钥")
+            raise HTTPException(409, i18n.local(T("last.key")))
         host.audit(db, me, "passkey.remove")
         db.commit()
         return {"ok": True}
@@ -291,8 +292,8 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
     def close_session(body: Id, me: Me, here: Now, db: Db):
         """让一台设备退出登录"""
         if not login.close(db, here.shelf, body.id):
-            raise HTTPException(404, "此设备已退出登录")
-        host.audit(db, me, "logout", "" if body.id == here.id else "另一台设备")
+            raise HTTPException(404, i18n.local(T("no.device")))
+        host.audit(db, me, "logout", "" if body.id == here.id else T("other"))
         db.commit()
         return {"ok": True}
 
@@ -300,7 +301,7 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
     def close_others(me: Me, here: Now, db: Db):
         """让其他设备都退出登录"""
         count = login.close_all(db, here.shelf, but=here.id)
-        host.audit(db, me, "logout.others", detail=f"{count} 台")
+        host.audit(db, me, "logout.others", detail=T("count", n=count))
         db.commit()
         return {"count": count}
 
@@ -326,7 +327,7 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
         """看看邀请给谁的，不会用掉它"""
         link, who = by_invite(db, tag, body.key)
         now = login.identify(db, request.cookies.get(COOKIE))[1]
-        return {"site": login.site.name, "name": login.name_of(who), "kind": link.kind, "until": link.until, "now": login.name_of(now) if now else ""}
+        return i18n.local({"site": login.site.name, "name": login.name_of(who), "kind": link.kind, "until": link.until, "now": login.name_of(now) if now else ""})
 
     @api.post("/admin/invite/start", dependencies=[public("还没有登录方式才要用它。凭邀请链接，发一道只能用一次的题"), ours])
     def start_join(body: Key, db: Db, tag: Tag):
@@ -346,21 +347,21 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
             db.commit()
             done = users.join(db, body.key, got, device)
         except Refused as e:
-            raise HTTPException(422, str(e)) from e
+            raise HTTPException(422, reason(e)) from e
         if not done:
-            raise HTTPException(401, GONE_LINK)
+            raise HTTPException(401, i18n.local(GONE_LINK))
         who, link = done
-        host.audit(db, users.member(db, who), "user.join" if link.kind == "invite" else "user.rejoin", f"用户 {who.id}", request=request)
+        host.audit(db, users.member(db, who), "user.join" if link.kind == "invite" else "user.rejoin", T("log.user", id=who.id), request=request)
         if link.kind == "invite" and link.made_by:
             kit.after(db, "login.joined", who.id, link.made_by, device)
-        return let_in(db, request, response, who.id, "passkey", f"通行密钥 {device}")
+        return let_in(db, request, response, who.id, "passkey", T("how.key", name=device))
 
     # ---------- 用户 ----------
     def change(db: Session, request: Request, me: Any, action: str, id: int, do):
         """改动都走这里：结束认人时的事务，轮到自己再核对和改，和操作日志一起提交。日志只写编号。"""
         db.commit()
         got = do(me.id)
-        host.audit(db, me, action, f"用户 {got[0] if action == 'user.add' else id}", request=request)
+        host.audit(db, me, action, T("log.user", id=got[0] if action == "user.add" else id), request=request)
         db.commit()
         return got
 
@@ -369,12 +370,12 @@ def build(kit, login: Doors, guard, users: People) -> APIRouter:
     @api.get("/admin/users")
     def some_users(me: Annotated[Any, host.user(READ)], db: Db, skip: Annotated[int, Query(ge=0, le=10**9)] = 0):
         """用户、状态和设备数，每次 50 名"""
-        return users.rows(db, users.known(db, me.id), "", skip)
+        return i18n.local(users.rows(db, users.known(db, me.id), "", skip))
 
     @api.post("/admin/users/find")
     def find_users(body: Find, me: Annotated[Any, host.user(READ)], db: Db):
         """按名称搜索用户"""
-        return users.rows(db, users.known(db, me.id), body.text.strip(), body.skip)
+        return i18n.local(users.rows(db, users.known(db, me.id), body.text.strip(), body.skip))
 
     @api.post("/admin/users", status_code=201)
     def add_user(body: Named, request: Request, me: Manage, db: Db):
